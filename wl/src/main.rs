@@ -97,11 +97,10 @@ fn main() -> ExitCode {
     let parsed = args.option("repo").and_then(|repo| {
         Ok((repo.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")), args.positional("command")?))
     });
-    if let Ok((repo, command)) = &parsed {
-        if command == "preflight" {
-            // Keeps the legacy preflight's output and exit status: push 0, hold 10, ask 11, usage 2.
-            return push::cli(repo, args);
-        }
+    if let Ok((repo, command)) = &parsed
+        && command == "preflight" {
+        // Keeps the legacy preflight's output and exit status: push 0, hold 10, ask 11, usage 2.
+        return push::cli(repo, args);
     }
     let result = parsed.and_then(|(repo, command)| run(&repo, &command, args));
     trace::point("done");

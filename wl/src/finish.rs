@@ -215,10 +215,9 @@ pub(crate) fn housekeeping(ws: &Workspace) -> Result<()> {
     ws.reclaim_orphan_claims()?;
     for task in Store::list_dirs(&ws.store.finishes_dir())? {
         let Ok(task) = TaskName::try_from(task) else { continue };
-        if !ws.store.task(task.as_str()).exists() {
-            if let Some(_lock) = Store::try_lock_exclusive(&ws.store.task_lock(task.as_str()))? {
-                finalize_retired_finish_locked(ws, &task)?;
-            }
+        if !ws.store.task(task.as_str()).exists()
+            && let Some(_lock) = Store::try_lock_exclusive(&ws.store.task_lock(task.as_str()))? {
+            finalize_retired_finish_locked(ws, &task)?;
         }
         if running(ws, &task)? && !lock_held(&ws.store.worker_lock(task.as_str())) {
             spawn_detached(&ws.layout.main_worktree, &["__work", task.as_str()]);
@@ -236,6 +235,7 @@ pub(crate) fn housekeeping(ws: &Workspace) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments, reason = "one argument per field of the finish JSON it writes")]
 fn finish_value(
     id: Option<&FinishId>,
     task: &TaskName,
@@ -288,19 +288,15 @@ pub(crate) fn finish_report(ws: &Workspace, task: &TaskName) -> Result<Option<Va
 pub(crate) fn finish_status(ws: &Workspace, id: &FinishId, expected_task: Option<&TaskName>) -> Result<Value> {
     let run = Store::read_json::<FinishRun>(&ws.store.run(id.as_str()))?
         .ok_or_else(|| Error::new(format!("no finish {id}")))?;
-    if let Some(expected) = expected_task {
-        if run.task != *expected {
-            return Err(Error::new(format!("finish {id} belongs to task {}, not {expected}", run.task)));
-        }
+    if let Some(expected) = expected_task
+        && run.task != *expected {
+        return Err(Error::new(format!("finish {id} belongs to task {}, not {expected}", run.task)));
     }
-    if run.stage != Stage::Retired {
-        if let Some(acceptance) = Store::read_json::<Acceptance>(&ws.store.acceptance(run.task.as_str()))? {
-            if acceptance.id.as_ref() == Some(id) {
-                if let Some(report) = finish_report(ws, &run.task)? {
-                    return Ok(report);
-                }
-            }
-        }
+    if run.stage != Stage::Retired
+        && let Some(acceptance) = Store::read_json::<Acceptance>(&ws.store.acceptance(run.task.as_str()))?
+        && acceptance.id.as_ref() == Some(id)
+        && let Some(report) = finish_report(ws, &run.task)? {
+        return Ok(report);
     }
     Ok(finish_value(
         Some(&run.id),
@@ -475,11 +471,10 @@ impl Worker<'_> {
                 return Ok(());
             }
             let other = queue_entry_task(first).unwrap_or_default().to_owned();
-            if let Ok(other) = TaskName::try_from(other) {
-                if !needs_queue(self.ws, &other)? {
-                    Store::remove(&self.queue().join(first))?;
-                    continue;
-                }
+            if let Ok(other) = TaskName::try_from(other)
+                && !needs_queue(self.ws, &other)? {
+                Store::remove(&self.queue().join(first))?;
+                continue;
             }
             std::thread::sleep(QUEUE_POLL);
         }

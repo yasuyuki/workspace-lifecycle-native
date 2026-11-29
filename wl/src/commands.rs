@@ -71,12 +71,10 @@ impl Workspace {
             }
             let Ok(task) = TaskName::try_from(owner.clone()) else { continue };
             let task_path = self.store.task(task.as_str());
-            if !task_path.exists() {
-                if let Some(_lock) = Store::try_lock_exclusive(&self.store.task_lock(task.as_str()))? {
-                    if !task_path.exists() && Store::read_text(&claim_path)?.as_deref() == Some(owner.as_str()) {
-                        Store::remove(&claim_path)?;
-                    }
-                }
+            if !task_path.exists()
+                && let Some(_lock) = Store::try_lock_exclusive(&self.store.task_lock(task.as_str()))?
+                && !task_path.exists() && Store::read_text(&claim_path)?.as_deref() == Some(owner.as_str()) {
+                Store::remove(&claim_path)?;
             }
         }
         Ok(())
@@ -88,10 +86,9 @@ impl Workspace {
             .slot_numbers(".claim")?
             .into_iter()
             .any(|n| matches!(Store::read_text(&self.store.claim(n)), Ok(Some(ref c)) if c == PREPARING));
-        if has_prepare {
-            if let Some(_lock) = Store::try_lock_exclusive(&self.store.prepare_lock())? {
-                self.reclaim_stale_prepare_claims_locked()?;
-            }
+        if has_prepare
+            && let Some(_lock) = Store::try_lock_exclusive(&self.store.prepare_lock())? {
+            self.reclaim_stale_prepare_claims_locked()?;
         }
         Ok(())
     }
@@ -335,10 +332,9 @@ pub(crate) fn retire_task(
         let slot = repo::open_refs_only(&worktree)?;
         if let Some(tip_id) = repo::resolve(&slot, &branch_ref)? {
             let tip = tip_id.to_string();
-            if let Some(expected) = expected_head {
-                if tip != expected {
-                    return Err(Error::new(format!("task {task} has commits after the integrated {expected}; retire it after the next finish")));
-                }
+            if let Some(expected) = expected_head
+                && tip != expected {
+                return Err(Error::new(format!("task {task} has commits after the integrated {expected}; retire it after the next finish")));
             }
             let integrated_into = record.target.as_ref().map_or("refs/remotes/origin/HEAD".to_owned(), |t| format!("refs/remotes/origin/{t}"));
             let published = tip == record.base

@@ -79,10 +79,9 @@ fn valid_name(value: Option<&Value>) -> bool {
 fn choose_remote(state: &Value) -> Option<Value> {
     let candidates = or_object(state.get("candidates"));
     for key in ["branch_push_remote", "remote_push_default", "branch_remote"] {
-        if let Some(value) = candidates.get(key) {
-            if !value.is_null() {
-                return Some(value.clone());
-            }
+        if let Some(value) = candidates.get(key)
+            && !value.is_null() {
+            return Some(value.clone());
         }
     }
     let remotes = or_object(state.get("remotes"));
@@ -117,12 +116,11 @@ pub fn decide(state: &Value, intent: Intent, temporary: bool, oss: Oss, policy: 
         return decision("hold", "TEMPORARY_COMMIT", None, None);
     }
     let mut allowed: BTreeSet<Identity> = BTreeSet::new();
-    if intent == Intent::Auto {
-        if let Some(policy) = policy {
-            match policy_repositories(policy) {
-                Ok(found) => allowed = found,
-                Err(()) => return decision("ask", "INVALID_PUSH_POLICY", None, None),
-            }
+    if intent == Intent::Auto
+        && let Some(policy) = policy {
+        match policy_repositories(policy) {
+            Ok(found) => allowed = found,
+            Err(()) => return decision("ask", "INVALID_PUSH_POLICY", None, None),
         }
     }
     if truthy(state.get("collection_error")) {
@@ -198,10 +196,9 @@ pub fn decide(state: &Value, intent: Intent, temporary: bool, oss: Oss, policy: 
         return decision("ask", "DETACHED_HEAD", Some(remote), None);
     }
     let upstream = or_object(state.get("upstream"));
-    if let Some(Value::Array(values)) = upstream.get("merge_values") {
-        if values.len() > 1 {
-            return decision("ask", "INVALID_UPSTREAM", Some(remote), None);
-        }
+    if let Some(Value::Array(values)) = upstream.get("merge_values")
+        && values.len() > 1 {
+        return decision("ask", "INVALID_UPSTREAM", Some(remote), None);
     }
     let destination = match destination_for(state, remote, &branch) {
         Some(Value::String(d)) if valid_name(Some(&Value::String(d.clone()))) && !d.starts_with("refs/") => d,
@@ -256,7 +253,7 @@ impl Split {
             let mut chars = candidate.chars();
             if chars.next().is_some_and(|c| c.is_ascii_alphabetic())
                 && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-            {
+                {
                 scheme = candidate.to_ascii_lowercase();
                 rest = &url[i + 1..];
             }
@@ -319,8 +316,8 @@ fn normpath(path: &str) -> String {
     let (prefix, rest) = if cfg!(windows) {
         if path.len() >= 2 && path.as_bytes()[1] == b':' {
             path.split_at(2)
-        } else if path.starts_with("\\\\") {
-            let parts: Vec<&str> = path[2..].splitn(3, '\\').collect();
+        } else if let Some(unc) = path.strip_prefix("\\\\") {
+            let parts: Vec<&str> = unc.splitn(3, '\\').collect();
             let len = if parts.len() >= 2 { 2 + parts[0].len() + 1 + parts[1].len() } else { path.len() };
             path.split_at(len)
         } else {

@@ -184,10 +184,9 @@ impl Store {
         for entry in entries {
             let name = entry.map_err(|e| Error::io(dir, e))?.file_name();
             let name = name.to_string_lossy();
-            if !name.starts_with('.') {
-                if let Some(stem) = name.strip_suffix(suffix) {
-                    names.push(stem.to_owned());
-                }
+            if !name.starts_with('.')
+                && let Some(stem) = name.strip_suffix(suffix) {
+                names.push(stem.to_owned());
             }
         }
         names.sort();
