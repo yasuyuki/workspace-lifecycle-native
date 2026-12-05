@@ -43,6 +43,10 @@ push preflight が、評価した push を見送ると判断した結果。
 `finish` が、呼ばれた時点の commit を task の統合対象として確定し、background work を始めて戻ること。確定した後に積まれた commit は、次の finish の対象になる。
 _Avoid_: finish の完了、統合
 
+**Finish end**:
+一つの finish acceptance の background work がこれ以上進まない状態。`--retire` なしなら統合、`--retire` なら退役、どちらでも needs-action で終わる。終わった実行の結果は変わらない。
+_Avoid_: 完了、merged（統合先へ push する前から値がある）、`ok: false`（終わった後も true のまま）
+
 **Worker**:
 一つの finish acceptance について background work を進める、切り離された process。常駐しない。止まっても、次に呼ばれた command が同じ地点から再開させる。
 _Avoid_: daemon、service、常駐 process

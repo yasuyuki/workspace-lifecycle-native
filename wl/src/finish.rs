@@ -16,6 +16,8 @@ const CHECK_POLL: Duration = Duration::from_secs(15);
 /// GitHub Actions' default job timeout; a check still pending after it will not finish.
 const CHECK_DEADLINE: Duration = Duration::from_secs(6 * 60 * 60);
 const QUEUE_POLL: Duration = Duration::from_secs(2);
+/// How often `wait` reads the run; reading it costs a few file reads.
+const WAIT_POLL: Duration = Duration::from_secs(2);
 
 fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis())
@@ -63,6 +65,7 @@ pub fn finish(path: &Path, mut args: Args) -> Result<Value> {
                     "target": previous.target,
                     "retire": previous.retire,
                     "accepted": true,
+                    "wait_argv": previous.id.as_ref().map(|id| wait_argv(&ws, &task, id)),
                 }));
             }
             return Err(Error::new(format!("finish attempt {} of task {task} is still running", previous.attempt)));
@@ -98,7 +101,36 @@ pub fn finish(path: &Path, mut args: Args) -> Result<Value> {
         "target": target,
         "retire": retire,
         "accepted": true,
+        "wait_argv": wait_argv(&ws, &task, &run.id),
     }))
+}
+
+/// The command that waits for this finish to end, from any directory: a caller runs it instead of reading stages.
+fn wait_argv(ws: &Workspace, task: &TaskName, id: &FinishId) -> Vec<String> {
+    let exe = std::env::current_exe().map_or_else(|_| "wl".to_owned(), |p| p.display().to_string());
+    let repo = ws.layout.main_worktree.display().to_string();
+    vec![exe, "--repo".into(), repo, "wait".into(), task.as_str().into(), "--finish".into(), id.as_str().into()]
+}
+
+/// Blocks until the finish `id` ends as `Stage::is_terminal` defines it. Each poll runs the same housekeeping as any
+/// command, so a stopped worker restarts and a crashed retirement is finalized while this waits.
+pub fn wait(path: &Path, mut args: Args) -> Result<Value> {
+    let id = FinishId::try_from(args.required("finish")?).map_err(Error::new)?;
+    let task = args.optional_positional().map(TaskName::try_from).transpose().map_err(Error::new)?;
+    args.finish()?;
+    let ws = Workspace::open(path)?;
+    loop {
+        housekeeping(&ws)?;
+        let finish = finish_status(&ws, &id, task.as_ref())?;
+        if finish["done"] == true {
+            if finish["stage"] == json!(Stage::NeedsAction) {
+                let detail = finish["detail"].as_str().unwrap_or("no detail").to_owned();
+                return Err(Error::needs_action(format!("finish {id} needs action: {detail}"), finish));
+            }
+            return Ok(json!({ "finish": finish }));
+        }
+        std::thread::sleep(WAIT_POLL);
+    }
 }
 
 fn create_run(store: &Store, acceptance: &mut Acceptance) -> Result<FinishRun> {
@@ -258,6 +290,7 @@ fn finish_value(
         "target": target,
         "retire": retire,
         "stage": stage,
+        "done": stage.is_terminal(retire),
         "merged": merged,
         "uncommitted": uncommitted,
         "detail": detail,

@@ -63,15 +63,23 @@ impl Fixture {
     }
 
     fn wl(&self, args: &[&str]) -> Value {
+        let mut argv = vec![env!("CARGO_BIN_EXE_wl").to_owned(), "--repo".to_owned(), self.main.display().to_string()];
+        argv.extend(args.iter().map(|a| (*a).to_owned()));
+        self.run(&argv).1
+    }
+
+    /// Runs `argv` exactly as given, with the fixture's environment, from outside the repository.
+    fn run(&self, argv: &[String]) -> (i32, Value) {
         let home = self.dir.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_wl")).arg("--repo").arg(&self.main).args(args)
+        let out = Command::new(&argv[0]).args(&argv[1..]).current_dir(self.dir.path())
             .env("HOME", &home).env("USERPROFILE", &home).env("XDG_CONFIG_HOME", &home)
             .env("WL_CONFIG", self.dir.path().join("config.json"))
             .env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t")
             .env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t")
             .output().unwrap();
-        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("not json: {}", String::from_utf8_lossy(&out.stdout)))
+        let value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("not json: {}", String::from_utf8_lossy(&out.stdout)));
+        (out.status.code().unwrap(), value)
     }
 
     fn begin_with_commit(&self, task: &str, file: &str, content: &str) -> PathBuf {
@@ -119,20 +127,10 @@ impl Fixture {
     }
 
     fn wait_for_finish(&self, id: &str, stage: &str) -> Value {
-        let start = Instant::now();
-        loop {
-            let status = self.wl(&["status", "--finish", id]);
-            assert_eq!(status["ok"], true, "{status}");
-            let observed = status["finish"]["stage"].as_str();
-            if observed == Some(stage) {
-                return status;
-            }
-            if observed == Some("needs-action") && stage != "needs-action" {
-                panic!("finish {id} entered needs-action while waiting for {stage}: {status}");
-            }
-            assert!(start.elapsed() < Duration::from_secs(90), "finish {id} did not reach {stage}: {status}");
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        let out = self.wl(&["wait", "--finish", id]);
+        assert_eq!(out["finish"]["stage"], stage, "{out}");
+        assert_eq!(out["finish"]["done"], true, "{out}");
+        out
     }
 }
 
@@ -783,4 +781,66 @@ fn crashed_retire_after_task_delete_finalizes_run_on_next_status_and_before_rebe
     assert_eq!(st2["ok"], true, "{st2}");
     assert_eq!(st2["finish"]["stage"], "retired", "{st2}");
     assert_eq!(st2["finish"]["commit"], c2.as_str());
+}
+
+#[test]
+fn the_wait_argv_finish_hands_back_returns_once_the_finish_has_retired() {
+    // A slow validation keeps the finish at prepared, with merged already set, for longer than one poll of wait.
+    let toml = format!("[[validation]]\nargv = [\"{PYTHON}\", \"-c\", \"import time; time.sleep(5)\"]\nwhere = \"any\"\n");
+    let f = Fixture::new(Some(&toml));
+    let worktree = f.begin_with_commit("alpha", "b.txt", "b\n");
+    let commit = git(&worktree, &["rev-parse", "HEAD"]);
+    let out = f.wl(&["finish", "alpha", "--retire"]);
+    let argv: Vec<String> = serde_json::from_value(out["wait_argv"].clone()).expect("finish hands back wait_argv");
+    let (code, waited) = f.run(&argv);
+    assert_eq!(code, 0, "{waited}");
+    assert_eq!(waited["ok"], true, "{waited}");
+    assert_eq!(waited["finish"]["id"], out["id"], "{waited}");
+    assert_eq!(waited["finish"]["stage"], "retired", "{waited}");
+    assert_eq!(waited["finish"]["done"], true, "{waited}");
+    assert_eq!(f.origin_main(), commit, "wait returned after the target moved");
+    assert_eq!(f.wl(&["status", "alpha"])["ok"], false, "wait returned after the task was retired");
+    let again = f.wl(&["finish", "alpha"]);
+    assert_eq!(again["ok"], false, "{again}");
+}
+
+#[test]
+fn wait_stops_at_integrated_without_retire_and_exits_1_with_the_finish_at_needs_action() {
+    let toml = format!("[[validation]]\nargv = [\"{PYTHON}\", \"-c\", \"import sys; sys.exit(3)\"]\nwhere = \"any\"\n");
+    let f = Fixture::new(Some(&toml));
+    f.begin_with_commit("alpha", "b.txt", "b\n");
+    let before = f.origin_main();
+    let out = f.wl(&["finish", "alpha"]);
+    let argv: Vec<String> = serde_json::from_value(out["wait_argv"].clone()).unwrap();
+    let (code, waited) = f.run(&argv);
+    assert_eq!(code, 1, "{waited}");
+    assert_eq!(waited["ok"], false, "{waited}");
+    assert_eq!(waited["finish"]["stage"], "needs-action", "{waited}");
+    assert!(waited["error"].as_str().unwrap().contains("validation step 1"), "{waited}");
+    assert_eq!(f.origin_main(), before);
+
+    let g = Fixture::new(None);
+    g.begin_with_commit("beta", "b.txt", "b\n");
+    let out = g.wl(&["finish", "beta"]);
+    let argv: Vec<String> = serde_json::from_value(out["wait_argv"].clone()).unwrap();
+    let (code, waited) = g.run(&argv);
+    assert_eq!((code, &waited["finish"]["stage"]), (0, &Value::from("integrated")), "{waited}");
+    assert_eq!(g.wl(&["status", "beta"])["ok"], true, "the task stays without --retire");
+}
+
+#[test]
+fn wait_for_an_unknown_finish_or_another_task_is_a_usage_error() {
+    let f = Fixture::new(None);
+    let argv = |args: &[&str]| {
+        let mut v = vec![env!("CARGO_BIN_EXE_wl").to_owned(), "--repo".to_owned(), f.main.display().to_string(), "wait".to_owned()];
+        v.extend(args.iter().map(|a| (*a).to_owned()));
+        v
+    };
+    assert_eq!(f.run(&argv(&["--finish", "missing-id"])).0, 2);
+    assert_eq!(f.run(&argv(&["alpha"])).0, 2, "--finish is required");
+    f.begin_with_commit("alpha", "b.txt", "b\n");
+    let id = f.wl(&["finish", "alpha"])["id"].as_str().unwrap().to_owned();
+    let (code, out) = f.run(&argv(&["beta", "--finish", &id]));
+    assert_eq!(code, 2, "{out}");
+    f.wait_for_finish(&id, "integrated");
 }

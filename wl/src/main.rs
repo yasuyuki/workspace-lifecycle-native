@@ -18,6 +18,7 @@ const USAGE: &str = "usage:
   wl [--repo PATH] hold TASK --reason TEXT
   wl [--repo PATH] release-hold TASK --decision REF
   wl [--repo PATH] finish TASK [--retire]
+  wl [--repo PATH] wait [TASK] --finish ID
   wl [--repo PATH] retire TASK [--abandon --decision REF]
   wl preflight [REPO] [--user-intent auto|push|hold] [--temporary] [--oss auto|yes|no] [--policy PATH]";
 
@@ -79,6 +80,7 @@ fn run(repo: &std::path::Path, command: &str, args: Args) -> Result<serde_json::
         "release-hold" => commands::release_hold(&repo, args),
         "retire" => commands::retire(&repo, args),
         "finish" => finish::finish(&repo, args),
+        "wait" => finish::wait(&repo, args),
         "__work" => finish::work(&repo, args),
         "__prepare-slot" => commands::prepare_slot(&repo, args),
         "--help" | "-h" | "help" => {
@@ -116,12 +118,16 @@ fn main() -> ExitCode {
         }
         Err(error) => {
             let mut value = serde_json::json!({ "ok": false, "error": error.to_string() });
+            if let Some(finish) = error.finish() {
+                value["finish"] = finish.clone();
+            }
             let notices = finish::take_notices();
             if !notices.is_empty() {
                 value["notices"] = serde_json::to_value(notices).expect("notices serialize");
             }
             println!("{value}");
-            ExitCode::from(2)
+            // A finish that ended in needs-action is a result, not a usage or state error.
+            ExitCode::from(if error.finish().is_some() { 1 } else { 2 })
         }
     }
 }
