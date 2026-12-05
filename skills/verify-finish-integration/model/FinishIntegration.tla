@@ -876,6 +876,14 @@ RetiredRunMatchesExecution ==
         /\ retirePhase[runs[i].task] = "idle")
        => runs[i].stage \in {"retired", "needs-action"}
 
+\* Stage::is_terminal(retire): the stages at which `wl wait` returns.
+IsFinal(r) == r.stage \in {"retired", "needs-action"} \/ (r.stage = "integrated" /\ ~r.retire)
+
+\* `wl wait --finish ID` returns the first time the run is final, so a final run must never change:
+\* what wait reported stays the outcome of that FinishId.
+TerminalRunIsFinal ==
+  [][\A i \in DOMAIN runs : IsFinal(runs[i]) => runs'[i] = runs[i]]_vars
+
 \* Terminal retired or failed runs keep their exact task and commit across task re-begins.
 RunIsolationAcrossRebegin ==
   \A snap \in terminalRuns :

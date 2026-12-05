@@ -45,12 +45,12 @@ with out_file.open("a", encoding="utf-8") as fh:
 """
 
 EXPECTATIONS = {
-    "build": "Checkout copies to scratch and `cargo build --locked -p wl` builds `wl` binary whose `help` lists begin, status, hold, release-hold, finish, retire, preflight.",
+    "build": "Checkout copies to scratch and `cargo build --locked -p wl` builds `wl` binary whose `help` lists begin, status, hold, release-hold, finish, wait, retire, preflight.",
     "preflight": "`wl preflight product` on the local origin exits 11 with decision=ask, `--user-intent push` exits 0 with decision=push, `--user-intent hold` exits 10 with decision=hold, and none of them pushes.",
     "begin": "`wl begin alpha` exits 0 with ok=true, stage=ready, branch=alpha, worktree under product.slots, main checkout stays on main.",
     "hold-and-refuse": "`wl hold alpha` records hold, `wl finish alpha` while held exits 2 with error mentioning held and leaves origin/main unchanged, `wl release-hold` clears hold.",
-    "finish-retire": "`wl finish alpha --retire` from inside the slot exits 0 with accepted=true, non-empty id, retire=true, attempt=1, commit=HEAD, target=main.",
-    "integrated-and-retired": "Worker validates HEAD in integrate-main, runs preflight, pushes alpha and main, delivers one retired notice, deletes local branch alpha, keeps slot_cache `cache_keep/keep.txt`, and deletes undeclared `scratch_drop`.",
+    "finish-retire": "`wl finish alpha --retire` from inside the slot exits 0 with accepted=true, non-empty id, retire=true, attempt=1, commit=HEAD, target=main, and a wait_argv that names the built wl, `wait alpha --finish <id>`.",
+    "integrated-and-retired": "Running wait_argv as given from outside the repository blocks until the end: it exits 0 with finish.id=<id>, stage=retired, done=true and the one retired notice. By then the worker has validated HEAD in integrate-main, run preflight, pushed alpha and main, deleted local branch alpha, kept slot_cache `cache_keep/keep.txt`, and deleted undeclared `scratch_drop`.",
     "post-retire-finish-status": "After notice drain, `wl status alpha` exits 2 (ok=false), while `wl status --finish <id>` and `wl status alpha --finish <id>` report stage=retired on HEAD with detail=null; wrong-task and unknown `--finish` exit 2.",
     "slot-reuse-and-name-isolation": "`wl begin beta` reuses alpha's slot path with cache_keep intact; with a commit off main, plain `wl retire beta` and `--abandon` before `git push origin HEAD:beta` exit 2, and `wl retire beta --abandon --decision` after the push succeeds with abandoned=true, keeping origin/beta and leaving origin/main; and re-beginning and retiring alpha starts with finish=null while keeping original `status --finish <id>` intact.",
 }
@@ -81,11 +81,12 @@ def writable_retry(function, path, _):
     function(path)
 
 
-def run_cmd(argv, cwd, env=None):
+def run_cmd(argv, cwd, env=None, timeout=None):
     return subprocess.run(
         argv,
         cwd=cwd,
         env=env,
+        timeout=timeout,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -158,8 +159,8 @@ def run_verify(repo: Path, evidence_root: Path | None = None, doctor_only: bool 
         if not ok:
             raise AssertionError(f"{name}: expected {expected!r}, got {observed!r}")
 
-    def execute(label: str, argv, cwd: Path, env=None):
-        proc = run_cmd(argv, cwd, env=env)
+    def execute(label: str, argv, cwd: Path, env=None, timeout=None):
+        proc = run_cmd(argv, cwd, env=env, timeout=timeout)
         result["commands"].append(
             {
                 "label": label,
@@ -263,7 +264,7 @@ def run_verify(repo: Path, evidence_root: Path | None = None, doctor_only: bool 
 
         help_proc = execute("wl help", [str(wl_bin), "help"], scratch, env=drive_env)
         assertion("wl help exit 0", 0, help_proc.returncode)
-        for sub in ("begin", "status", "hold", "release-hold", "finish", "retire", "preflight"):
+        for sub in ("begin", "status", "hold", "release-hold", "finish", "wait", "retire", "preflight"):
             assertion(f"help mentions {sub}", True, sub in help_proc.stdout)
 
         seed = scratch / "seed"
@@ -413,38 +414,42 @@ def run_verify(repo: Path, evidence_root: Path | None = None, doctor_only: bool 
         assertion("finish commit matches HEAD", alpha_head, finish_json.get("commit"))
         assertion("finish target main", "main", finish_json.get("target"))
 
-        notices = []
-        deadline = time.monotonic() + DEADLINE
-        retired_seen = False
-        poll_checked = False
-        while time.monotonic() < deadline:
-            if not poll_checked:
-                fin_poll_proc = run_cmd([str(wl_bin), "--repo", str(product), "status", "--finish", finish_id], product, env=drive_env)
-                fin_poll = json.loads(fin_poll_proc.stdout)
-                assertion(
-                    "status --finish tracks running execution",
-                    True,
-                    fin_poll_proc.returncode == 0
-                    and fin_poll.get("ok") is True
-                    and fin_poll.get("finish", {}).get("id") == finish_id
-                    and fin_poll.get("finish", {}).get("task") == "alpha",
-                )
-                poll_checked = True
-            st = json.loads(
-                run_cmd([str(wl_bin), "--repo", str(product), "status"], product, env=drive_env).stdout
-            )
-            notices.extend(st.get("notices", []))
-            alpha_entries = [t for t in st.get("tasks", []) if t.get("task") == "alpha"]
-            if alpha_entries and alpha_entries[0].get("finish", {}).get("stage") == "needs-action":
-                raise AssertionError(f"alpha entered needs-action: {alpha_entries[0]}")
-            if not alpha_entries and any(
+        wait_argv = finish_json.get("wait_argv")
+        assertion(
+            "finish wait_argv waits for this run with the built wl",
+            [str(wl_bin), "wait", "alpha", "--finish", finish_id],
+            [wait_argv[0], *wait_argv[3:]] if isinstance(wait_argv, list) and len(wait_argv) == 7 else wait_argv,
+        )
+        fin_poll_proc = run_cmd([str(wl_bin), "--repo", str(product), "status", "--finish", finish_id], product, env=drive_env)
+        fin_poll = json.loads(fin_poll_proc.stdout)
+        assertion(
+            "status --finish tracks running execution",
+            True,
+            fin_poll_proc.returncode == 0
+            and fin_poll.get("ok") is True
+            and fin_poll.get("finish", {}).get("id") == finish_id
+            and fin_poll.get("finish", {}).get("task") == "alpha",
+        )
+        # The caller runs wait_argv as given, from a directory outside the repository, and reads no stage itself.
+        try:
+            wait_proc = execute("wl wait (finish wait_argv)", wait_argv, scratch, env=drive_env, timeout=DEADLINE)
+        except subprocess.TimeoutExpired:
+            wait_proc = None
+        assertion(f"wait returns within {DEADLINE} s", True, wait_proc is not None)
+        waited = json.loads(wait_proc.stdout) if wait_proc else {}
+        assertion("wait exit 0", 0, wait_proc.returncode if wait_proc else None)
+        assertion("wait ok", True, waited.get("ok"))
+        assertion("wait finish id", finish_id, waited.get("finish", {}).get("id"))
+        assertion("wait returns at retired", "retired", waited.get("finish", {}).get("stage"))
+        assertion("wait finish done", True, waited.get("finish", {}).get("done"))
+        assertion(
+            "wait hands over the retired notice",
+            True,
+            any(
                 n.get("stage") == "retired" and n.get("task") == "alpha" and n.get("id") == finish_id
-                for n in notices
-            ):
-                retired_seen = True
-                break
-            time.sleep(0.1)
-        assertion("alpha retired and noticed", True, retired_seen)
+                for n in waited.get("notices", [])
+            ),
+        )
 
         after_status_proc = execute(
             "status after retire",

@@ -14,8 +14,8 @@ Build `wl` from the selected `workspace-lifecycle-native` checkout into an isola
 scratch directory and drive the compiled `wl` executable as a user/agent does:
 `preflight` on the local origin (ask, push and hold exit statuses, nothing pushed),
 `begin`, `hold`, `finish` refusal while held, `release-hold`, commit with
-declared `slot_cache` and undeclared ignored files, `finish --retire`, polling
-`status` and `status [TASK] --finish ID` until retirement, confirming the retired
+declared `slot_cache` and undeclared ignored files, `finish --retire`, running
+the `wait_argv` it returns until retirement, confirming the retired
 run stays readable by `FinishId` after notice drain while `status <task>`,
 mismatched `status <other> --finish ID`, and unknown `--finish` ID fail, slot
 reuse on a second `begin`, refusal of a plain `retire` and of `retire --abandon`

@@ -74,7 +74,8 @@ class VerifyWlSkillTests(unittest.TestCase):
         code, result, evidence = self.run_helper(copy, "--agent", "test_faulty_retired_run")
         self.assertEqual((code, result["status"], result["target"]["revision"]), (1, "fail", "unknown"))
         failed = [a["name"] for a in result["assertions"] if not a["ok"]]
-        self.assertEqual(failed, ["status --finish reports stage retired"])
+        # The run stays at integrated with --retire, which is not an end, so wait never returns.
+        self.assertEqual(failed, ["wait returns within 60 s"])
         self.assert_cleaned(result, evidence)
 
     def test_wrong_checkout_is_blocked_and_doctor_only_is_not_run(self):

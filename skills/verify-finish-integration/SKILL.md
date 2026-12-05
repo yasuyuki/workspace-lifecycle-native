@@ -17,12 +17,13 @@ license: MIT
 - `QueueEntryMatchesOwner`: a task worker's `leave_queue()` never removes another running task's entry from `queue/<target>/`.
 - `RetiredRunMatchesExecution`: once `finish --retire` completes retirement (even after crashing post-task-deletion once `housekeeping()` / `begin()` / `retire()` runs `finalize_retired_finish_locked()`), its durable `runs/<id>.json` records `stage: "retired"` matching that exact run's commit and target, and no live `accept.json` / `progress.json` remains to taint later runs.
 - `RunIsolationAcrossRebegin`: retiring `task` and re-beginning the same task name preserves every prior terminal `runs/<id>.json` (`retired` / `needs-action`) keyed by `FinishId` without altering or misattributing earlier executions.
+- `TerminalRunIsFinal` (action property): once a run is final as `Stage::is_terminal` defines it (`retired`, `needs-action`, or `integrated` without `--retire`), no later step changes its `runs/<id>.json`. `wl wait --finish ID` returns the first time the run is final (ADR 0018), so what it returned stays that `FinishId`'s outcome.
 
-**Harm when they break.** Two workers overwrite each other's `integrate-<target>` checkout mid-validation so unchecked code lands on `main`, a running task's queue entry is deleted early, unverified commits reach `main`, held tasks integrate, dirty/unpushed user work is erased during retirement, callers monitoring `finish --retire` lose its outcome or mistake an unrelated or failed execution for a retired run, or leftover finish files corrupt a later same-named task.
+**Harm when they break.** Two workers overwrite each other's `integrate-<target>` checkout mid-validation so unchecked code lands on `main`, a running task's queue entry is deleted early, unverified commits reach `main`, held tasks integrate, dirty/unpushed user work is erased during retirement, callers monitoring `finish --retire` lose its outcome or mistake an unrelated or failed execution for a retired run, or leftover finish files corrupt a later same-named task, or a caller that `wl wait` released acts on an outcome that a later step rewrites.
 
-## Current status at `3a46d797c79915a6b13d0d09df0cc1b357e0b2d7`
+## Current status at `42b6a8dc077ac92be4a1e64c4d89ac9b9be21b56`
 
-All six configurations (`single-task-gated`, `single-task-ungated`, `single-task-retire-reuse`, `two-tasks-crash-queue`, `two-tasks-accept-race`, `two-tasks-suffix`) pass all nine invariants (`EXPECTED` is `None` for every config). In addition to the earlier two-task findings (`49d2d43`), commit `0149b85` preserves per-run `runs/<id>.json` outcomes keyed by `FinishId` (`wl/src/finish.rs:281-310`), writes `Stage::Retired` via `write_retired_run()` after `retire_task()` deletes `tasks/<task>.json` (`wl/src/commands.rs:356-359`), and finalizes crashed `finish --retire` executions via `finalize_retired_finish_locked()` (`wl/src/finish.rs:155-171`) in `housekeeping()`, `begin()`, and absent-task `retire_task()`.
+All six configurations (`single-task-gated`, `single-task-ungated`, `single-task-retire-reuse`, `two-tasks-crash-queue`, `two-tasks-accept-race`, `two-tasks-suffix`) pass all nine invariants and the action property `TerminalRunIsFinal` (`EXPECTED` is `None` for every config). In addition to the earlier two-task findings (`49d2d43`), commit `0149b85` preserves per-run `runs/<id>.json` outcomes keyed by `FinishId` (`wl/src/finish.rs:281-310`), writes `Stage::Retired` via `write_retired_run()` after `retire_task()` deletes `tasks/<task>.json` (`wl/src/commands.rs:356-359`), and finalizes crashed `finish --retire` executions via `finalize_retired_finish_locked()` (`wl/src/finish.rs:155-171`) in `housekeeping()`, `begin()`, and absent-task `retire_task()`.
 
 ## When to use
 
@@ -37,7 +38,7 @@ Empty output (or changes only inside `hold`, `release_hold`, `prepare_slot`, or 
 
 ## Coverage
 
-Sync commit: `3a46d797c79915a6b13d0d09df0cc1b357e0b2d7` (verified after commit `0149b85`; `2df5c4a` added `retire --abandon`, which `finish --retire` does not use; `3a46d79` moved the push decision into `Worker::preflight()` in process, which still returns the approved remote and destination or stops, so only line numbers moved).
+Sync commit: `42b6a8dc077ac92be4a1e64c4d89ac9b9be21b56`. Since `3a46d79`: `b036b67` stops a finish whose unmoved target refuses the push, which this model leaves to the required-checks model (see What the model leaves out); `5f15041` adds stage times, which the model does not represent; `b68093f` rewrites nested `if let` as let-chains with the same steps; `0a9c743` and `71a9260` change only the read-only `unmanaged` list of `status`; `42b6a8d` adds `wait()`, which reads runs and runs the existing `housekeeping()`, and the promise `TerminalRunIsFinal` on purpose (ADR 0018, workspace-lifecycle-native#15). Line numbers in the table are at `3a46d79`; these commits moved them without changing the steps. Earlier (verified after commit `0149b85`; `2df5c4a` added `retire --abandon`, which `finish --retire` does not use; `3a46d79` moved the push decision into `Worker::preflight()` in process, which still returns the approved remote and destination or stops, so only line numbers moved).
 
 | Code at `3a46d79` (`wl/src/finish.rs` unless named) | Model action |
 | --- | --- |
@@ -60,6 +61,7 @@ Sync commit: `3a46d797c79915a6b13d0d09df0cc1b357e0b2d7` (verified after commit `
 | `commands.rs` `begin()` re-creating a retired task (`commands.rs:170-237`) | `UserRebegin` |
 | `work()` `write_run()` & `Store::write_durable(&progress_path, &progress)` (lines 341-346) | `WorkerWriteStage` |
 | `work()` post-durable `worker.leave_queue()` (lines 348-350, 475-481) | `WorkerLeaveQueue` |
+| `wait()` and the `done` of `finish_value()` at `42b6a8d`: both are `Stage::is_terminal(retire)` over `runs/<id>.json` | `IsFinal`, checked on every step by `TerminalRunIsFinal` |
 | Worker process termination (`worker_lock` & `integration_lock` drop, disk files stay) | `WorkerKill` |
 
 ## Run
@@ -72,7 +74,7 @@ From the repository root:
 python -B skills/verify-finish-integration/scripts/check.py --mutants --java JAVA --tla2tools TLA2TOOLS_JAR
 ```
 
-`--java` and `--tla2tools` fall back to `JAVA` and `TLA2TOOLS`. Exit `0` means every config matches `EXPECTED` and every mutant breaks its expected invariant; `1` means a mismatch; `2` means TLC could not run.
+`--java` and `--tla2tools` fall back to `JAVA` and `TLA2TOOLS`. Exit `0` means every config matches `EXPECTED` and every mutant breaks its expected invariant or action property; `1` means a mismatch; `2` means TLC could not run.
 
 ## Read a result
 

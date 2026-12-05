@@ -28,7 +28,7 @@ EXPECTED = {
     "two-tasks-suffix": None,
 }
 
-# (name, code location, config, expected violated rule, original TLA+ text, broken TLA+ text)
+# (name, code location, config, expected violated rule or action property, original TLA+ text, broken TLA+ text)
 MUTANTS = [
     (
         "worker skips topic required checks in push_target",
@@ -135,6 +135,14 @@ MUTANTS = [
         "           IF FALSE \\* Mutant hook: allocate a fresh FinishId per finish instead of reusing task key",
     ),
     (
+        "a later finish reuses the run of a finish that already ended",
+        "wl/src/finish.rs finish() create_run() fresh FinishId; wl wait trusts a final run",
+        "single-task-ungated",
+        "TerminalRunIsFinal",
+        "           IF TRUE \\* Mutant hook: allocate a fresh FinishId per finish instead of reusing task key",
+        "           IF FALSE \\* Mutant hook: allocate a fresh FinishId per finish instead of reusing task key",
+    ),
+    (
         "housekeeping and begin skip finalizing crashed finish --retire",
         "wl/src/finish.rs finalize_retired_finish_locked()",
         "single-task-retire-reuse",
@@ -178,7 +186,7 @@ def run_tlc(java: str, jar: str, directory: Path, config: str) -> dict:
     out = proc.stdout + proc.stderr
     if TLC_VERSION not in out:
         fail({"error": "expected " + TLC_VERSION, "output": out[-2000:]})
-    violated = re.search(r"Invariant (\w+) is violated", out)
+    violated = re.search(r"(?:Invariant|Action property) (\w+) is violated", out)
     if violated:
         steps = re.findall(r"^State \d+: <(\w+)", out, re.M)
         return {"violated": violated.group(1), "path": steps}
