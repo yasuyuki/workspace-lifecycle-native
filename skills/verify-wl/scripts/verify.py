@@ -55,16 +55,18 @@ EXPECTATIONS = {
     "slot-reuse-and-name-isolation": "`wl begin beta` reuses alpha's slot path with cache_keep intact; with a commit off main, plain `wl retire beta` and `--abandon` before `git push origin HEAD:beta` exit 2, and `wl retire beta --abandon --decision` after the push succeeds with abandoned=true, keeping origin/beta and leaving origin/main; and re-beginning and retiring alpha starts with finish=null while keeping original `status --finish <id>` intact.",
 }
 
+# Each surface this run leaves out, and where it is proven instead.
 NOT_RUN = [
-    "WSL offload (where = 'any')",
-    "GitHub required checks polling and gh auth token",
-    "merge conflict and needs-action fix-commit recovery",
-    "non-default --target, --base, and --branch",
-    "Windows toast notification",
-    "release-mode latency p90 benchmark",
-    "concurrent multi-task finish and worker crash recovery",
-    "slot/claim concurrency and orphan/#prepare claim recovery",
-    "wl finish without --retire (Integrated stage and uncommitted notice)",
+    "WSL offload (where = 'any'): wl/tests/finish.rs any_steps_run_in_the_offload_directory_* on Unix",
+    "required checks: scripts/verify_required_checks.py against a loopback API; live GitHub is not run",
+    "push decision on GitHub metadata: wl/src/push.rs tests",
+    "merge conflict and needs-action fix-commit recovery: wl/tests/finish.rs",
+    "non-default --target: wl/tests/finish.rs; invalid --base cleanup: wl/tests/cli.rs; happy-path --base and --branch: untested",
+    "Windows toast notification: untested",
+    "release-mode latency p90 under 50 ms: wl/tests/latency.rs --ignored",
+    "concurrent multi-task finish and worker crash recovery: wl/tests/finish.rs and skills/verify-finish-integration",
+    "slot/claim concurrency and orphan/#prepare claim recovery: wl/tests/cli.rs and skills/verify-slot-claims",
+    "wl finish without --retire: uncommitted notice in wl/tests/finish.rs; re-finish on Integrated: untested",
     "other OS than the one running verify.py",
 ]
 

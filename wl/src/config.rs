@@ -80,7 +80,6 @@ pub struct MachineConfig {
 #[serde(deny_unknown_fields)]
 pub struct Offload {
     /// Runs the argv that follows it in the offload host, such as `["wsl.exe", "-d", "Ubuntu-26.04", "-u", "wl-offload", "-e"]`.
-    /// `-e` runs the argv as given; after `--`, the distro's shell parses the command line again.
     pub prefix: Vec<String>,
     /// A directory on the offload host's own file system, never under `/mnt/c`.
     pub root: String,
@@ -101,8 +100,36 @@ pub fn machine_config_path() -> Option<PathBuf> {
 pub fn machine_config() -> Result<MachineConfig> {
     let Some(path) = machine_config_path() else { return Ok(MachineConfig::default()) };
     match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| Error::new(format!("{}: {e}", path.display()))),
+        Ok(bytes) => parse_machine_config(&bytes).map_err(|e| Error::new(format!("{}: {e}", path.display()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(MachineConfig::default()),
         Err(e) => Err(Error::io(&path, e)),
+    }
+}
+
+fn parse_machine_config(bytes: &[u8]) -> std::result::Result<MachineConfig, String> {
+    let config: MachineConfig = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    if let Some(offload) = &config.offload {
+        let wsl = offload.prefix.first().is_some_and(|program| {
+            let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+            name == "wsl" || name == "wsl.exe"
+        });
+        if wsl && offload.prefix.last().is_some_and(|last| last == "--") {
+            return Err("end offload.prefix with \"-e\", not \"--\": after \"--\", wsl.exe hands the command line to the distro's shell, which parses it again and drops the quoted arguments of `sh -c`".into());
+        }
+    }
+    Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_machine_config;
+
+    #[test]
+    fn a_wsl_offload_prefix_ending_in_double_dash_is_refused() {
+        let refused = parse_machine_config(br#"{"offload":{"prefix":["C:\\Windows\\System32\\wsl.exe","-d","Ubuntu","--"],"root":"/home/u/o"}}"#);
+        assert!(refused.unwrap_err().contains("\"-e\""));
+        let accepted = parse_machine_config(br#"{"offload":{"prefix":["wsl.exe","-d","Ubuntu","-e"],"root":"/home/u/o"}}"#);
+        assert!(accepted.is_ok());
+        assert!(parse_machine_config(br#"{"offload":{"prefix":["env","--"],"root":"/o"}}"#).is_ok());
     }
 }

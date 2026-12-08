@@ -91,7 +91,7 @@ stateDiagram-v2
 
 ## WSL offload
 
-user ごとの設定 file の `offload` に、WSL で command を実行する前置き（例 `["wsl.exe", "-d", "Ubuntu-26.04", "-u", "wl-offload", "-e"]`）と、WSL 内の root を書く。前置きの最後は `-e` にする。`--` では、wsl.exe が command line を distro の shell にもう一度解釈させ、`sh -c` に渡す引数が失われる。設定が無ければ、`any` の手順も Windows で走る。
+user ごとの設定 file の `offload` に、WSL で command を実行する前置き（例 `["wsl.exe", "-d", "Ubuntu-26.04", "-u", "wl-offload", "-e"]`）と、WSL 内の root を書く。設定が無ければ、`any` の手順も Windows で走る。
 
 1. worker は、merge 済みの commit を `git archive` で書き出し、前置きを通して WSL 内の `<root>/<repository>-<統合先>` へ展開する。展開の前に、前の内容は消す。
 2. 展開は `tar -m` で行い、file の時刻を展開した時刻にする。archive の時刻は commit の時刻で、前回の build より古いので、cargo は変わった source を新しくないと判断してしまう。

@@ -21,8 +21,6 @@ gh run download --repo yasuyuki/workspace-lifecycle-native --name wl-windows-x64
 }
 ```
 
-End the offload prefix with `-e`, not `--`. After `--`, `wsl.exe` passes the command line to the distro's shell, which parses it again and drops the quoted arguments of `sh -c`.
-
 ## Verification
 
 - [Cross-tool statechart and TLA+ model](docs/cross-tool/README.md) for retirement, Issue closing, and legacy install dependencies.

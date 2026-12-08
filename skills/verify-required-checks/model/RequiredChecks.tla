@@ -66,14 +66,23 @@ Done ==
 
 Next == PollTopic \/ PushTarget \/ PollTarget \/ Retry \/ Done
 
+\* The latest matching app/name check succeeded on the topic commit before the target push,
+\* and on the pushed commit before integration is recorded. Otherwise unrelated or superseded
+\* CI results advance a finish.
 OnlyRequiredChecksAdvance ==
     /\ stage \in {"topic checked", "target pushed", "target failed", "integrated"} => IsSuccess(topic)
     /\ stage = "integrated" => IsSuccess(target)
 
+\* The poll that sees a required check with no run, all of its app's suites completed and one
+\* failed without check runs (a workflow GitHub could not start) moves the task to needs-action.
+\* Otherwise the attempt waits six hours and a corrected commit cannot finish (Issue #2).
 WorkflowFailureStopsNextPoll ==
     /\ topic = "unstarted" => stage # "prepared"
     /\ target = "unstarted" => stage # "target pushed"
 
+\* A target push the remote refuses while the target has not moved (GH006 branch protection)
+\* stops in needs-action with the remote's reason. Otherwise the worker merges, validates and
+\* pushes again without end, and the reason never reaches the person (Issue #9).
 RefusedPushStops ==
     push = "refused" => stage = "push refused"
 ====

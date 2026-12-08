@@ -50,7 +50,7 @@ def run(args, evidence):
         "commands": [],
         "api": [],
         "assertions": [],
-        "not_run": ["live GitHub", "WSL offload", "Windows toast delivery"],
+        "not_run": ["live GitHub", "WSL offload", "Windows toast delivery", "CheckState::Unfinalized (#6): wl/tests/finish.rs"],
     }
     record = evidence / "result.json"
 
@@ -318,13 +318,14 @@ def run(args, evidence):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wl", required=True, type=lambda name: Path(name).resolve())
-    parser.add_argument("--revision", required=True)
-    parser.add_argument("--binary-source", required=True)
-    parser.add_argument("--evidence-root", required=True, type=Path)
-    parser.add_argument("--agent", required=True)
-    parser.add_argument("--scenario", choices=["gate", "failed-suite", "unexpected-success"], default="gate")
-    parser.add_argument("--doctor-only", action="store_true")
+    parser.add_argument("--wl", required=True, type=lambda name: Path(name).resolve(), help="wl built for this host; this helper neither builds nor installs it")
+    parser.add_argument("--revision", required=True, help="full commit the binary was built from")
+    parser.add_argument("--binary-source", required=True, help="CI run or build command that produced the binary")
+    parser.add_argument("--evidence-root", required=True, type=Path, help="absolute private directory outside the checkout")
+    parser.add_argument("--agent", required=True, help="driving agent and model")
+    parser.add_argument("--scenario", choices=["gate", "failed-suite", "unexpected-success"], default="gate",
+                        help="failed-suite: the Actions suite fails without check runs (Issue #2); unexpected-success: a success where the gate requires pending, which must fail")
+    parser.add_argument("--doctor-only", action="store_true", help="check prerequisites and clean up without starting wl; records not-run")
     args = parser.parse_args()
     args.evidence_root.mkdir(parents=True, exist_ok=True)
     evidence = Path(tempfile.mkdtemp(prefix="required-checks-", dir=args.evidence_root)).resolve()
