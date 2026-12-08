@@ -534,7 +534,12 @@ files = sorted(p.name for p in pathlib.Path.cwd().iterdir() if p.name not in (".
 start = time.time()
 with log_path.open("a", encoding="utf-8") as fh:
     fh.write(json.dumps({"event": "start", "pid": os.getpid(), "head": head, "files": files, "ts": start}) + "\n")
-time.sleep(delay)
+# With a "hold" file beside the log, stay in validation until the test writes "release".
+if log_path.with_name("hold").exists():
+    while not log_path.with_name("release").exists() and time.time() - start < 60:
+        time.sleep(0.02)
+else:
+    time.sleep(delay)
 head_end = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 files_end = sorted(p.name for p in pathlib.Path.cwd().iterdir() if p.name not in (".git", ".lifecycle.toml"))
 end = time.time()
@@ -612,6 +617,8 @@ fn a_restarted_worker_with_an_older_timestamp_does_not_overlap_active_validation
     let wt_a = f.begin_with_commit("a", "file_a.txt", "file_a\n");
     let sha_a = git(&wt_a, &["rev-parse", "HEAD"]);
     f.begin_with_commit("b", "b.txt", "b\n");
+    // b's validation lasts until the restarted worker has had time to reach the integration worktree.
+    std::fs::write(log.with_file_name("hold"), "").unwrap();
     assert_eq!(f.wl(&["finish", "b"])["ok"], true);
     wait_for_val_starts(&log, 1);
 
@@ -633,6 +640,12 @@ fn a_restarted_worker_with_an_older_timestamp_does_not_overlap_active_validation
     ).unwrap();
 
     assert_eq!(f.wl(&["status"])["ok"], true);
+    // Without the integration lock, a's prepare resets the worktree and starts its own validation here.
+    let waited = Instant::now();
+    while read_val_events(&log).iter().filter(|e| e["event"] == "start").count() < 2 && waited.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(log.with_file_name("release"), "").unwrap();
     f.wait_for("a", "integrated");
     f.wait_for("b", "integrated");
     assert_disjoint_validations(&log);
