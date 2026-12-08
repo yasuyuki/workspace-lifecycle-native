@@ -15,7 +15,7 @@ TLC checks three invariants:
 
 The model leaves out concurrency, slot claims and crashes. The code-level check
 of the same guards is `NoRetireUnsafeTask` in
-[verify-slot-claims](../../skills/verify-slot-claims/SKILL.md).
+[verify-slot-claims](../../skills/verify-slot-claims/model/SlotClaims.tla).
 
 Regenerate the chart with the statechart skill and its TLC runner from the
 repository root. Use an empty output directory outside the checkout.
