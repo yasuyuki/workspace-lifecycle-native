@@ -368,6 +368,13 @@ fn a_workflow_github_could_not_start_needs_action_with_its_run() {
 }
 
 #[cfg(unix)]
+#[test]
+fn a_check_no_workflow_will_produce_needs_action_with_the_pull_request_to_open() {
+    // The topic push started no workflow: only other apps' suites exist, queued for good (#17).
+    a_required_check_needs_action("no workflow", &["required check test", "will not appear", "no github-actions check suite", "gh pr create --base main --head alpha"]);
+}
+
+#[cfg(unix)]
 fn a_required_check_needs_action(last: &str, details: &[&str]) {
     use std::os::unix::fs::PermissionsExt;
     let checks = r#"[{"app": "github-actions", "name": "test"}]"#;
@@ -405,12 +412,14 @@ fn a_required_check_needs_action(last: &str, details: &[&str]) {
                 requests.lock().unwrap().push(head);
                 let c = conclusion.lock().unwrap().clone();
                 // Until then the Actions suite is queued without runs; another app's suite stays queued for good.
-                let body = if path.contains("/check-suites") {
+                let body = if path.contains("/check-suites") && c == "no workflow" {
+                    r#"{"check_suites":[{"id":8,"app":{"slug":"cursor"},"status":"queued","conclusion":null,"latest_check_runs_count":0}]}"#.to_owned()
+                } else if path.contains("/check-suites") {
                     let (status, conclusion) = if c == "workflow failure" { ("completed", r#""failure""#) } else { ("queued", "null") };
                     format!(r#"{{"check_suites":[{{"id":7,"app":{{"slug":"github-actions"}},"status":"{status}","conclusion":{conclusion},"latest_check_runs_count":0,"url":"s"}},{{"id":8,"app":{{"slug":"cursor"}},"status":"queued","conclusion":null,"latest_check_runs_count":0}}]}}"#)
                 } else if path.contains("/actions/runs") {
                     r#"{"workflow_runs":[{"id":44,"check_suite_id":7,"html_url":"https://github.com/example/product/actions/runs/44"}]}"#.to_owned()
-                } else if c.is_empty() || c == "workflow failure" {
+                } else if c.is_empty() || c == "workflow failure" || c == "no workflow" {
                     r#"{"check_runs":[]}"#.to_owned()
                 } else if c == "unfinalized" {
                     r#"{"check_runs":[{"id":1,"name":"test","app":{"slug":"github-actions"},"status":"in_progress","conclusion":"success","completed_at":"2026-11-20T23:29:51Z","html_url":"u"}]}"#.to_owned()
@@ -424,7 +433,7 @@ fn a_required_check_needs_action(last: &str, details: &[&str]) {
     let before = f.origin_main();
     let run = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_wl")).arg("--repo").arg(&f.main).args(args)
-            .env("PATH", &path).env("WL_CONFIG", f.dir.path().join("config.json")).env("WL_GITHUB_API", &api)
+            .env("PATH", &path).env("WL_CONFIG", f.dir.path().join("config.json")).env("WL_GITHUB_API", &api).env("WL_NO_PRODUCER_GRACE_MS", "1000")
             .env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t")
             .output().unwrap();
         serde_json::from_slice::<Value>(&out.stdout).unwrap()

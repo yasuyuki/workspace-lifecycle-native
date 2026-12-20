@@ -22,6 +22,8 @@ EXPECTED = {
     "wrong-app": "OnlyRequiredChecksAdvance",
     # StopOnRefusal = FALSE: a refused push goes back to preparation, as before Issue #9.
     "push-refusal-loop": "RefusedPushStops",
+    # StopUnproduced = FALSE: a check no workflow will produce is waited for, as before Issue #17.
+    "no-producer-wait": "UnproducedStops",
 }
 
 # Source files whose change can make the model stale.

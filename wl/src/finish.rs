@@ -15,6 +15,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const CHECK_POLL: Duration = Duration::from_secs(15);
 /// GitHub Actions' default job timeout; a check still pending after it will not finish.
 const CHECK_DEADLINE: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long a required check may have nothing that could produce it before the wait stops (#17). GitHub creates the
+/// check suite of a workflow a push starts within seconds; this covers that delay several times over.
+const NO_PRODUCER_GRACE: Duration = Duration::from_secs(120);
 const QUEUE_POLL: Duration = Duration::from_secs(2);
 /// How often `wait` reads the run; reading it costs a few file reads.
 const WAIT_POLL: Duration = Duration::from_secs(2);
@@ -435,7 +438,7 @@ impl Worker<'_> {
                 self.leave_queue();
                 let merged: gix::ObjectId = progress.merged.as_deref().unwrap_or_default().parse().map_err(|e| Error::new(format!("recorded merge: {e}")))?;
                 let main = repo::open_refs_only(&self.ws.layout.main_worktree)?;
-                self.wait_for_checks(merged, &config::required_checks(&main, merged)?)?;
+                self.wait_for_checks(merged, &config::required_checks(&main, merged)?, "the push to the target started no workflow that runs it")?;
                 progress.stage = Stage::Integrated;
                 progress.detail = None;
             }
@@ -631,7 +634,12 @@ impl Worker<'_> {
     fn push_target(&self, progress: &Progress) -> Result<Stage> {
         let commit: gix::ObjectId = self.acceptance.commit.parse().map_err(|e| Error::new(format!("{e}")))?;
         let main = repo::open_refs_only(&self.ws.layout.main_worktree)?;
-        self.wait_for_checks(commit, &config::required_checks(&main, commit)?)?;
+        let branch = self.record()?.branch;
+        let pull_request = format!(
+            "if the repository runs this check on pull requests, open one with gh pr create --base {} --head {branch}, then run wl finish again",
+            self.acceptance.target
+        );
+        self.wait_for_checks(commit, &config::required_checks(&main, commit)?, &pull_request)?;
         if let Some(hold) = Store::read_json::<HoldRecord>(&self.ws.store.hold(self.task().as_str()))? {
             return Err(Error::new(format!("held before integration: {}", hold.reason)));
         }
@@ -669,7 +677,9 @@ impl Worker<'_> {
         Ok(self.ws.slots_root().join(format!("integrate-{}", target.replace('/', "-"))))
     }
 
-    fn wait_for_checks(&self, commit: gix::ObjectId, checks: &[RequiredCheck]) -> Result<()> {
+    /// Waits while every required check is finished or something could still produce it. `remedy` says what to do when
+    /// nothing will.
+    fn wait_for_checks(&self, commit: gix::ObjectId, checks: &[RequiredCheck], remedy: &str) -> Result<()> {
         if checks.is_empty() {
             return Ok(());
         }
@@ -678,6 +688,8 @@ impl Worker<'_> {
         let url = main.config_snapshot().string("remote.origin.url").map(|u| u.to_string()).ok_or_else(|| Error::new("origin has no URL"))?;
         let slug = github_slug(&url).ok_or_else(|| Error::new(format!("origin {url} is not a GitHub repository")))?;
         let start = Instant::now();
+        let grace = no_producer_grace();
+        let mut unproduced_since: Option<Instant> = None;
         let mut failures = 0;
         let mut github: Option<GitHub> = None;
         loop {
@@ -702,6 +714,15 @@ impl Worker<'_> {
                     if states.iter().all(|(_, s)| *s == CheckState::Succeeded) {
                         return Ok(());
                     }
+                    match states.iter().find(|(_, s)| matches!(s, CheckState::Unproduced(_))) {
+                        Some((check, CheckState::Unproduced(detail))) => {
+                            let since = *unproduced_since.get_or_insert_with(Instant::now);
+                            if since.elapsed() >= grace {
+                                return Err(Error::new(format!("required check {} on {commit} will not appear: {detail}; {remedy}", check.name)));
+                            }
+                        }
+                        _ => unproduced_since = None,
+                    }
                 }
                 Err(error) => {
                     failures += 1;
@@ -713,7 +734,7 @@ impl Worker<'_> {
             if start.elapsed() > CHECK_DEADLINE {
                 return Err(Error::new(format!("required checks on {commit} did not finish within {} hours", CHECK_DEADLINE.as_secs() / 3600)));
             }
-            std::thread::sleep(CHECK_POLL);
+            std::thread::sleep(if unproduced_since.is_some() { CHECK_POLL.min(grace) } else { CHECK_POLL });
         }
     }
 
@@ -771,7 +792,10 @@ fn run_logged(dir: &Path, argv: &[String], log: &Path) -> Result<()> {
 
 #[derive(Debug, PartialEq, Eq)]
 enum CheckState {
+    /// Missing, while a check suite of its app is unfinished and may still add it.
     Pending,
+    /// Missing, with no unfinished check suite of its app: nothing is running that would add it.
+    Unproduced(String),
     Succeeded,
     Failed(String),
     Unfinalized(String),
@@ -841,9 +865,11 @@ fn check_states<'a>(github: &GitHub, slug: &str, sha: &str, checks: &'a [Require
                     let body = github.get(&format!("repos/{slug}/commits/{sha}/check-suites?per_page=100"))?;
                     suites = Some(body["check_suites"].as_array().cloned().unwrap_or_default());
                 }
-                match unstarted_workflow(github, slug, sha, &check.app, suites.as_deref().unwrap_or_default())? {
+                let suites = suites.as_deref().unwrap_or_default();
+                match unstarted_workflow(github, slug, sha, &check.app, suites)? {
                     Some(detail) => CheckState::Failed(detail),
-                    None => CheckState::Pending,
+                    None if suites.iter().any(|s| s["app"]["slug"] == check.app.as_str() && s["status"] != "completed") => CheckState::Pending,
+                    None => CheckState::Unproduced(format!("no {} check suite on it is queued or running", check.app)),
                 }
             }
             // GitHub can record the result and leave the status behind; such a run never finishes (#6).
@@ -877,6 +903,11 @@ fn unstarted_workflow(github: &GitHub, slug: &str, sha: &str, app: &str, suites:
     let run = body["workflow_runs"].as_array().into_iter().flatten().find(|r| r["check_suite_id"] == suite["id"]);
     let url = run.and_then(|r| r["html_url"].as_str()).or_else(|| suite["url"].as_str()).unwrap_or_default();
     Ok(Some(format!("the workflow could not start: its check suite concluded {} with no check runs; {url}", suite["conclusion"].as_str().unwrap_or_default())))
+}
+
+/// `WL_NO_PRODUCER_GRACE_MS` shortens [`NO_PRODUCER_GRACE`], for tests.
+fn no_producer_grace() -> Duration {
+    std::env::var("WL_NO_PRODUCER_GRACE_MS").ok().and_then(|v| v.parse().ok()).map(Duration::from_millis).unwrap_or(NO_PRODUCER_GRACE)
 }
 
 /// Best effort: a person away from the terminal learns that a finish needs them.
