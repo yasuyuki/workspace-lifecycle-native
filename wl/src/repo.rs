@@ -10,6 +10,10 @@ static CALLER_EXEPATH: OnceLock<Option<OsString>> = OnceLock::new();
 /// gix finds Git for Windows' system configuration and attributes by launching git once per process,
 /// unless `EXEPATH` names the Git root. Git Bash sets `EXEPATH` to its `bin` directory, which is not the root,
 /// so a value that does not look like the root is replaced from a per-user cache. Must run before any thread starts.
+///
+/// The cache holds the root even when it has more than one runtime directory, as an install that moved from
+/// `mingw64` to `ucrt64` does: gix ignores such an `EXEPATH` and finds git on `PATH` instead, and without the
+/// cache every command would launch `git --exec-path` to learn the same root again.
 pub fn prepare_environment() {
     #[cfg(windows)]
     {
@@ -19,20 +23,20 @@ pub fn prepare_environment() {
             return;
         }
         let Some(cache) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("wl").join("git-root")) else { return };
-        let cached = std::fs::read_to_string(&cache).ok().map(|s| PathBuf::from(s.trim())).filter(|r| usable(r));
+        let cached = std::fs::read_to_string(&cache).ok().map(|s| PathBuf::from(s.trim())).filter(|r| r.join("cmd").is_dir());
         crate::trace::point(if cached.is_some() { "git root from cache" } else { "git root not cached" });
         let root = cached.or_else(|| {
             let exec_path = command("git").arg("--exec-path").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
             let exec_path = PathBuf::from(String::from_utf8(exec_path.stdout).ok()?.trim());
             let root = exec_path.ancestors().find(|p| p.file_name().is_some_and(|n| n == "libexec"))?.parent()?.parent()?.to_path_buf();
-            if !usable(&root) {
+            if !root.join("cmd").is_dir() {
                 return None;
             }
             let _ = std::fs::create_dir_all(cache.parent()?);
             let _ = std::fs::write(&cache, root.to_string_lossy().as_bytes());
             Some(root)
         });
-        if let Some(root) = root {
+        if let Some(root) = root.filter(|r| usable(r)) {
             // SAFETY: called at the start of main, before any other thread exists.
             let _ = CALLER_EXEPATH.set(caller);
             unsafe { std::env::set_var("EXEPATH", root) };
