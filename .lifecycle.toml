@@ -2,3 +2,8 @@
 # .github/required-checks.json build and test on GitHub runners.
 # A slot keeps its Cargo output for the next task.
 slot_cache = ["target"]
+
+# Cargo never removes superseded units, so drop this workspace's own crates;
+# the dependencies stay for the next task.
+[[slot_prune]]
+argv = ["cargo", "clean", "--workspace"]
