@@ -391,11 +391,24 @@ pub(crate) fn retire_task(
 }
 
 /// Removes the slot's ignored files except the slot cache its `.lifecycle.toml` declares (ADR 0015), so the next
-/// task starts with only what the repository chose to keep.
+/// task starts with only what the repository chose to keep. The declared `slot_prune` commands run first; if one
+/// fails, the whole cache goes too, so a cache that cannot be pruned never grows without bound.
 fn clear_ignored(worktree: &Path) -> Result<()> {
     let slot = repo::open(worktree)?;
     let head = slot.head_id()?.detach();
-    let cache = crate::config::repo_config(&slot, head)?.slot_cache;
+    let config = crate::config::repo_config(&slot, head)?;
+    let pruned = config.slot_prune.iter().all(|step| {
+        let Some((program, rest)) = step.argv.split_first() else { return false };
+        repo::command(program)
+            .args(rest)
+            .current_dir(worktree)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    });
+    let cache = if pruned { config.slot_cache } else { Vec::new() };
     // A pathspec exclusion does not keep an ignored directory from `clean -X`; an un-ignoring pattern does.
     let mut args: Vec<String> = ["clean", "--quiet", "-d", "--force", "--force", "-X"].map(String::from).to_vec();
     for path in &cache {

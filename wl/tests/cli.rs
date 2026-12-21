@@ -310,6 +310,39 @@ fn retire_keeps_the_declared_slot_cache_and_removes_other_ignored_files() {
     assert!(!worktree.join("scratch").exists(), "other ignored files go");
 }
 
+/// Retires a task whose last commit declares `config` after writing `target/dep` and `target/own`.
+fn retire_with_cache(config: &str) -> (Fixture, PathBuf) {
+    let f = fixture();
+    let first = wl(&f.main, &["begin", "alpha", "--request", "r"]);
+    let worktree = PathBuf::from(first["worktree"].as_str().unwrap());
+    std::fs::write(worktree.join(".gitignore"), "target/\n").unwrap();
+    std::fs::write(worktree.join(".lifecycle.toml"), config).unwrap();
+    git(&worktree, &["add", ".gitignore", ".lifecycle.toml"]);
+    git(&worktree, &["commit", "-q", "-m", "declare the cache"]);
+    git(&worktree, &["push", "-q", "origin", "HEAD:main"]);
+    git(&f.main, &["fetch", "-q", "origin"]);
+    std::fs::create_dir_all(worktree.join("target")).unwrap();
+    for file in ["dep", "own"] {
+        std::fs::write(worktree.join("target").join(file), "x").unwrap();
+    }
+    assert_eq!(wl(&f.main, &["retire", "alpha"])["ok"], true);
+    (f, worktree)
+}
+
+#[test]
+fn retire_runs_the_declared_prune_inside_the_kept_slot_cache() {
+    let remove = if cfg!(windows) { r#"["cmd", "/c", "del", "target\\own"]"# } else { r#"["rm", "target/own"]"# };
+    let (_f, worktree) = retire_with_cache(&format!("slot_cache = [\"target\"]\n[[slot_prune]]\nargv = {remove}\n"));
+    assert!(worktree.join("target/dep").exists(), "the cache keeps what the prune leaves");
+    assert!(!worktree.join("target/own").exists(), "the prune removed its file");
+}
+
+#[test]
+fn retire_drops_the_whole_slot_cache_when_a_prune_fails() {
+    let (_f, worktree) = retire_with_cache("slot_cache = [\"target\"]\n[[slot_prune]]\nargv = [\"git\", \"no-such-command\"]\n");
+    assert!(!worktree.join("target").exists(), "an unprunable cache does not survive");
+}
+
 /// Git Bash sets `EXEPATH` to its `bin` directory. `wl` must not take that for the Git root, or gix launches git to find it.
 #[cfg(windows)]
 #[test]

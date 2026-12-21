@@ -11,6 +11,16 @@ pub struct RepoConfig {
     /// Ignored paths a slot keeps for the next task, such as `target`.
     #[serde(default)]
     pub slot_cache: Vec<String>,
+    /// Commands retire runs in the slot to drop what the slot cache should not carry to the next task,
+    /// such as the repository's own crates in `target`. Tools like Cargo never remove superseded outputs.
+    #[serde(default)]
+    pub slot_prune: Vec<PruneStep>,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PruneStep {
+    pub argv: Vec<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
