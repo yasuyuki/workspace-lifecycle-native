@@ -6,5 +6,9 @@
   {
     "app": "github-actions",
     "name": "test (windows-latest)"
+  },
+  {
+    "app": "github-actions",
+    "name": "release build (windows-latest)"
   }
 ]

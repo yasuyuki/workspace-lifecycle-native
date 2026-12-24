@@ -21,6 +21,7 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: clippy
+      - uses: Swatinem/rust-cache@v2
       # Each OS lints its own cfg(windows) / cfg(unix) code.
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
@@ -28,11 +29,23 @@ jobs:
         if: always() && runner.os == 'Windows'
         shell: pwsh
         run: Get-Process | Sort-Object CPU -Descending | Select-Object -First 12 Name, CPU, Id | Format-Table -AutoSize
-      - name: release build
-        if: runner.os == 'Windows'
-        run: cargo build --locked --release -p wl
+  release:
+    name: release build (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' | head -n 1)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release -p wl
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
         with:
           name: wl-windows-x64
           path: target/release/wl.exe
