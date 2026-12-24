@@ -1,0 +1,19 @@
+[advisories]
+ignore = []
+
+[licenses]
+# All permissive, except MPL-2.0 (uluru, through gix), which binds only changes to its own files.
+allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "MPL-2.0", "Unicode-3.0", "Zlib"]
+exceptions = [
+    # Mozilla's CA list as data, used by rustls. The license asks only to pass its text on with the data.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

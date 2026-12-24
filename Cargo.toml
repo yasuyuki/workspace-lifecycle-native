@@ -5,6 +5,9 @@ resolver = "3"
 [workspace.dependencies]
 gix = { version = "0.91.0", default-features = false, features = ["status", "revision", "max-performance", "sha1"] }
 
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

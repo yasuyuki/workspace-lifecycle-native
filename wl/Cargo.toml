@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 gix = { workspace = true, features = ["revision"] }
 serde = { version = "1.0.229", features = ["derive"] }

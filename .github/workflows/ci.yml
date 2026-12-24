@@ -29,6 +29,16 @@ jobs:
         if: always() && runner.os == 'Windows'
         shell: pwsh
         run: Get-Process | Sort-Object CPU -Descending | Select-Object -First 12 Name, CPU, Id | Format-Table -AutoSize
+  dependency-policy:
+    name: dependency policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          command-arguments: advisories licenses sources
+          arguments: --locked
   release:
     name: release build (windows-latest)
     runs-on: windows-latest

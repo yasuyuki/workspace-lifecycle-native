@@ -37,8 +37,8 @@ pub fn prepare_environment() {
             Some(root)
         });
         if let Some(root) = root.filter(|r| usable(r)) {
-            // SAFETY: called at the start of main, before any other thread exists.
             let _ = CALLER_EXEPATH.set(caller);
+            // SAFETY: called at the start of main, before any other thread exists.
             unsafe { std::env::set_var("EXEPATH", root) };
         }
     }
