@@ -20,7 +20,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          components: clippy
+          components: clippy, rustfmt
+      - run: cargo fmt --all --check
       - uses: Swatinem/rust-cache@v2
       # Each OS lints its own cfg(windows) / cfg(unix) code.
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings

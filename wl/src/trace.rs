@@ -10,6 +10,9 @@ pub fn init() {
 
 pub fn point(label: &str) {
     if let Some(Some(start)) = START.get() {
-        eprintln!("wl-trace {:>8.2} ms {label}", start.elapsed().as_secs_f64() * 1e3);
+        eprintln!(
+            "wl-trace {:>8.2} ms {label}",
+            start.elapsed().as_secs_f64() * 1e3
+        );
     }
 }

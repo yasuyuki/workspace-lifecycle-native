@@ -15,21 +15,33 @@ impl TryFrom<String> for TaskName {
             && value.len() <= 100
             && !value.starts_with(['.', '-'])
             && !value.ends_with(".lock")
-            && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-        if valid { Ok(Self(value)) } else { Err(format!("invalid task name: {value:?}")) }
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        if valid {
+            Ok(Self(value))
+        } else {
+            Err(format!("invalid task name: {value:?}"))
+        }
     }
 }
 
 impl From<TaskName> for String {
-    fn from(name: TaskName) -> String { name.0 }
+    fn from(name: TaskName) -> String {
+        name.0
+    }
 }
 
 impl fmt::Display for TaskName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.0) }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 impl TaskName {
-    pub fn as_str(&self) -> &str { &self.0 }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,21 +55,33 @@ impl TryFrom<String> for FinishId {
             && value.len() <= 128
             && !value.starts_with(['.', '-'])
             && !value.ends_with(".lock")
-            && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
-        if valid { Ok(Self(value)) } else { Err(format!("invalid finish id: {value:?}")) }
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+        if valid {
+            Ok(Self(value))
+        } else {
+            Err(format!("invalid finish id: {value:?}"))
+        }
     }
 }
 
 impl From<FinishId> for String {
-    fn from(id: FinishId) -> String { id.0 }
+    fn from(id: FinishId) -> String {
+        id.0
+    }
 }
 
 impl fmt::Display for FinishId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.0) }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 impl FinishId {
-    pub fn as_str(&self) -> &str { &self.0 }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,7 +207,11 @@ pub struct FinishRun {
 }
 
 impl FinishRun {
-    pub fn from_acceptance(id: FinishId, acceptance: &Acceptance, progress: Option<&Progress>) -> Self {
+    pub fn from_acceptance(
+        id: FinishId,
+        acceptance: &Acceptance,
+        progress: Option<&Progress>,
+    ) -> Self {
         let progress = progress.filter(|p| p.attempt == acceptance.attempt);
         Self {
             version: VERSION,

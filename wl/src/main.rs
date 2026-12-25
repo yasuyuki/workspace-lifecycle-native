@@ -35,7 +35,10 @@ impl Args {
     }
 
     fn optional_positional(&mut self) -> Option<String> {
-        self.rest.iter().position(|a| !a.starts_with("--")).map(|i| self.rest.remove(i))
+        self.rest
+            .iter()
+            .position(|a| !a.starts_with("--"))
+            .map(|i| self.rest.remove(i))
     }
 
     fn option(&mut self, name: &str) -> Result<Option<String>> {
@@ -63,11 +66,19 @@ impl Args {
     }
 
     fn required(&mut self, name: &str) -> Result<String> {
-        self.option(name)?.ok_or_else(|| Error::new(format!("--{name} is required\n{USAGE}")))
+        self.option(name)?
+            .ok_or_else(|| Error::new(format!("--{name} is required\n{USAGE}")))
     }
 
     fn finish(self) -> Result<()> {
-        if self.rest.is_empty() { Ok(()) } else { Err(Error::new(format!("unexpected arguments: {}\n{USAGE}", self.rest.join(" ")))) }
+        if self.rest.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::new(format!(
+                "unexpected arguments: {}\n{USAGE}",
+                self.rest.join(" ")
+            )))
+        }
     }
 }
 
@@ -95,12 +106,19 @@ fn main() -> ExitCode {
     trace::init();
     repo::prepare_environment();
     trace::point("environment");
-    let mut args = Args { rest: std::env::args().skip(1).collect() };
+    let mut args = Args {
+        rest: std::env::args().skip(1).collect(),
+    };
     let parsed = args.option("repo").and_then(|repo| {
-        Ok((repo.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")), args.positional("command")?))
+        Ok((
+            repo.map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(".")),
+            args.positional("command")?,
+        ))
     });
     if let Ok((repo, command)) = &parsed
-        && command == "preflight" {
+        && command == "preflight"
+    {
         // Keeps the legacy preflight's output and exit status: push 0, hold 10, ask 11, usage 2.
         return push::cli(repo, args);
     }

@@ -1,8 +1,10 @@
+use crate::Args;
 use crate::error::{Error, Result};
-use crate::model::{FinishId, HoldRecord, PREPARING, SlotRecord, TaskName, TaskRecord, TaskStage, VERSION};
+use crate::model::{
+    FinishId, HoldRecord, PREPARING, SlotRecord, TaskName, TaskRecord, TaskStage, VERSION,
+};
 use crate::repo::{self, Layout};
 use crate::store::Store;
-use crate::Args;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,19 +22,33 @@ impl Workspace {
     }
 
     pub(crate) fn slots_root(&self) -> PathBuf {
-        let name = self.layout.main_worktree.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        self.layout.main_worktree.with_file_name(format!("{name}.slots"))
+        let name = self
+            .layout
+            .main_worktree
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.layout
+            .main_worktree
+            .with_file_name(format!("{name}.slots"))
     }
 
     pub(crate) fn slot_numbers(&self, suffix: &str) -> Result<Vec<u32>> {
-        let mut numbers: Vec<u32> = Store::list(&self.store.slots_dir(), suffix)?.iter().filter_map(|n| n.parse().ok()).collect();
+        let mut numbers: Vec<u32> = Store::list(&self.store.slots_dir(), suffix)?
+            .iter()
+            .filter_map(|n| n.parse().ok())
+            .collect();
         numbers.sort_unstable();
         Ok(numbers)
     }
 
     pub(crate) fn free_slots(&self) -> Result<Vec<u32>> {
         let claimed = self.slot_numbers(".claim")?;
-        Ok(self.slot_numbers(".json")?.into_iter().filter(|n| !claimed.contains(n)).collect())
+        Ok(self
+            .slot_numbers(".json")?
+            .into_iter()
+            .filter(|n| !claimed.contains(n))
+            .collect())
     }
 
     pub(crate) fn slot_path(&self, slot: u32) -> Result<PathBuf> {
@@ -42,7 +58,8 @@ impl Workspace {
     }
 
     pub(crate) fn task(&self, task: &TaskName) -> Result<TaskRecord> {
-        Store::read_json(&self.store.task(task.as_str()))?.ok_or_else(|| Error::new(format!("no task {task}")))
+        Store::read_json(&self.store.task(task.as_str()))?
+            .ok_or_else(|| Error::new(format!("no task {task}")))
     }
 
     pub(crate) fn lock_task(&self, task: &TaskName) -> Result<std::fs::File> {
@@ -65,15 +82,22 @@ impl Workspace {
     pub(crate) fn reclaim_orphan_task_claims(&self) -> Result<()> {
         for n in self.slot_numbers(".claim")? {
             let claim_path = self.store.claim(n);
-            let Some(owner) = Store::read_text(&claim_path)? else { continue };
+            let Some(owner) = Store::read_text(&claim_path)? else {
+                continue;
+            };
             if owner == PREPARING {
                 continue;
             }
-            let Ok(task) = TaskName::try_from(owner.clone()) else { continue };
+            let Ok(task) = TaskName::try_from(owner.clone()) else {
+                continue;
+            };
             let task_path = self.store.task(task.as_str());
             if !task_path.exists()
-                && let Some(_lock) = Store::try_lock_exclusive(&self.store.task_lock(task.as_str()))?
-                && !task_path.exists() && Store::read_text(&claim_path)?.as_deref() == Some(owner.as_str()) {
+                && let Some(_lock) =
+                    Store::try_lock_exclusive(&self.store.task_lock(task.as_str()))?
+                && !task_path.exists()
+                && Store::read_text(&claim_path)?.as_deref() == Some(owner.as_str())
+            {
                 Store::remove(&claim_path)?;
             }
         }
@@ -82,12 +106,10 @@ impl Workspace {
 
     pub(crate) fn reclaim_orphan_claims(&self) -> Result<()> {
         self.reclaim_orphan_task_claims()?;
-        let has_prepare = self
-            .slot_numbers(".claim")?
-            .into_iter()
-            .any(|n| matches!(Store::read_text(&self.store.claim(n)), Ok(Some(ref c)) if c == PREPARING));
-        if has_prepare
-            && let Some(_lock) = Store::try_lock_exclusive(&self.store.prepare_lock())? {
+        let has_prepare = self.slot_numbers(".claim")?.into_iter().any(
+            |n| matches!(Store::read_text(&self.store.claim(n)), Ok(Some(ref c)) if c == PREPARING),
+        );
+        if has_prepare && let Some(_lock) = Store::try_lock_exclusive(&self.store.prepare_lock())? {
             self.reclaim_stale_prepare_claims_locked()?;
         }
         Ok(())
@@ -121,7 +143,12 @@ impl Workspace {
 
     /// Claims a slot number that has no checkout yet.
     pub(crate) fn claim_new_slot(&self, owner: &str) -> Result<u32> {
-        let mut n = self.slot_numbers(".json")?.iter().chain(&self.slot_numbers(".claim")?).max().map_or(1, |m| m + 1);
+        let mut n = self
+            .slot_numbers(".json")?
+            .iter()
+            .chain(&self.slot_numbers(".claim")?)
+            .max()
+            .map_or(1, |m| m + 1);
         while !Store::create_new(&self.store.claim(n), owner.as_bytes())? {
             n += 1;
         }
@@ -136,16 +163,32 @@ impl Workspace {
         let path = self.slots_root().join(n.to_string());
         if !path.join(".git").exists() {
             let target = path.to_string_lossy().into_owned();
-            repo::git(&self.layout.main_worktree, &["worktree", "add", "--quiet", "--detach", &target, &base.to_string()])?;
+            repo::git(
+                &self.layout.main_worktree,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "--detach",
+                    &target,
+                    &base.to_string(),
+                ],
+            )?;
         }
-        let record = SlotRecord { version: VERSION, slot: n, path: path.clone(), retirement_order: None };
+        let record = SlotRecord {
+            version: VERSION,
+            slot: n,
+            path: path.clone(),
+            retirement_order: None,
+        };
         Store::write_json(&self.store.slot(n), &record)?;
         Ok(path)
     }
 
     pub(crate) fn report(&self, record: &TaskRecord) -> Result<Value> {
         let worktree = self.slot_path(record.slot)?;
-        let hold = Store::read_json::<HoldRecord>(&self.store.hold(record.task.as_str()))?.map(|h| h.reason);
+        let hold = Store::read_json::<HoldRecord>(&self.store.hold(record.task.as_str()))?
+            .map(|h| h.reason);
         Ok(json!({
             "task": record.task,
             "request": record.request,
@@ -188,7 +231,10 @@ pub fn begin(path: &Path, mut args: Args) -> Result<Value> {
     let mut record = match Store::read_json::<TaskRecord>(&task_path)? {
         Some(existing) => existing,
         None => {
-            let base = repo::resolve_base(&repo::open_refs_only(&ws.layout.main_worktree)?, base_spec.as_deref())?;
+            let base = repo::resolve_base(
+                &repo::open_refs_only(&ws.layout.main_worktree)?,
+                base_spec.as_deref(),
+            )?;
             // A begin of the same task finds the claim it or an earlier attempt made, so both use one slot.
             let slot = ws.claim_slot(task.as_str())?;
             crate::trace::point("slot claimed");
@@ -204,8 +250,9 @@ pub fn begin(path: &Path, mut args: Args) -> Result<Value> {
             };
             match Store::create_new_json(&task_path, &fresh) {
                 Ok(true) => fresh,
-                Ok(false) => Store::read_json(&task_path)?
-                    .ok_or_else(|| Error::new(format!("task {task} is being created by another begin")))?,
+                Ok(false) => Store::read_json(&task_path)?.ok_or_else(|| {
+                    Error::new(format!("task {task} is being created by another begin"))
+                })?,
                 Err(error) => {
                     ws.release_claims_for(task.as_str()).ok();
                     return Err(error);
@@ -214,12 +261,17 @@ pub fn begin(path: &Path, mut args: Args) -> Result<Value> {
         }
     };
     if record.request != request || record.branch != branch || record.target != target {
-        return Err(Error::new(format!("task {task} already exists with another request or branch")));
+        return Err(Error::new(format!(
+            "task {task} already exists with another request or branch"
+        )));
     }
     if record.stage == TaskStage::Ready {
         return ws.report(&record);
     }
-    let base: gix::ObjectId = record.base.parse().map_err(|e| Error::new(format!("recorded base: {e}")))?;
+    let base: gix::ObjectId = record
+        .base
+        .parse()
+        .map_err(|e| Error::new(format!("recorded base: {e}")))?;
     let worktree = ws.ensure_slot_checkout(record.slot, base)?;
     let slot_repo = repo::open(&worktree)?;
     switch_slot(slot_repo, &worktree, &record.branch, base)?;
@@ -234,18 +286,31 @@ pub fn begin(path: &Path, mut args: Args) -> Result<Value> {
 }
 
 /// Puts the slot checkout on a new branch at `base`. A clean slot already on `base` only needs its refs moved.
-fn switch_slot(mut slot: gix::Repository, worktree: &Path, branch: &str, base: gix::ObjectId) -> Result<()> {
+fn switch_slot(
+    mut slot: gix::Repository,
+    worktree: &Path,
+    branch: &str,
+    base: gix::ObjectId,
+) -> Result<()> {
     slot.committer_or_set_generic_fallback()?;
     let head = slot.head()?;
-    if head.referent_name().is_some_and(|name| name.as_bstr() == format!("refs/heads/{branch}").as_str()) {
+    if head
+        .referent_name()
+        .is_some_and(|name| name.as_bstr() == format!("refs/heads/{branch}").as_str())
+    {
         return Ok(());
     }
     let dirty = repo::has_changes(&slot)?;
     crate::trace::point("slot dirty check");
     if dirty {
-        return Err(Error::new(format!("slot {} has uncommitted changes", worktree.display())));
+        return Err(Error::new(format!(
+            "slot {} has uncommitted changes",
+            worktree.display()
+        )));
     }
-    let branch_exists = slot.try_find_reference(format!("refs/heads/{branch}").as_str())?.is_some();
+    let branch_exists = slot
+        .try_find_reference(format!("refs/heads/{branch}").as_str())?
+        .is_some();
     if !branch_exists && head.id().map(|id| id.detach()) == Some(base) {
         let moved = repo::start_branch_in_place(&slot, branch, base);
         crate::trace::point("refs moved in place");
@@ -254,7 +319,10 @@ fn switch_slot(mut slot: gix::Repository, worktree: &Path, branch: &str, base: g
     if branch_exists {
         repo::git(worktree, &["switch", "--quiet", branch])?;
     } else {
-        repo::git(worktree, &["switch", "--quiet", "--create", branch, &base.to_string()])?;
+        repo::git(
+            worktree,
+            &["switch", "--quiet", "--create", branch, &base.to_string()],
+        )?;
     }
     Ok(())
 }
@@ -262,7 +330,17 @@ fn switch_slot(mut slot: gix::Repository, worktree: &Path, branch: &str, base: g
 /// Whether `origin/<branch>`, read from the remote now, contains `tip`.
 fn on_remote_topic(worktree: &Path, branch: &str, tip: gix::ObjectId) -> Result<bool> {
     let tracking = format!("refs/remotes/origin/{branch}");
-    if repo::git(worktree, &["fetch", "--quiet", "origin", &format!("+refs/heads/{branch}:{tracking}")]).is_err() {
+    if repo::git(
+        worktree,
+        &[
+            "fetch",
+            "--quiet",
+            "origin",
+            &format!("+refs/heads/{branch}:{tracking}"),
+        ],
+    )
+    .is_err()
+    {
         return Ok(false);
     }
     let slot = repo::open_refs_only(worktree)?;
@@ -280,13 +358,17 @@ pub fn retire(path: &Path, mut args: Args) -> Result<Value> {
     let decision = args.option("decision")?;
     args.finish()?;
     if abandon != decision.is_some() {
-        return Err(Error::new("--abandon and --decision REF go together: the decision not to integrate the task"));
+        return Err(Error::new(
+            "--abandon and --decision REF go together: the decision not to integrate the task",
+        ));
     }
     let ws = Workspace::open(path)?;
     crate::finish::housekeeping(&ws)?;
     retire_task(&ws, &task, None, abandon)?;
     match decision {
-        Some(decision) => Ok(json!({ "task": task, "retired": true, "abandoned": true, "decision": decision })),
+        Some(decision) => {
+            Ok(json!({ "task": task, "retired": true, "abandoned": true, "decision": decision }))
+        }
         None => Ok(json!({ "task": task, "retired": true })),
     }
 }
@@ -315,35 +397,55 @@ pub(crate) fn retire_task(
         return Ok(());
     };
     if Store::read_json::<HoldRecord>(&ws.store.hold(task.as_str()))?.is_some() {
-        return Err(Error::new(format!("task {task} is held; release the hold first")));
+        return Err(Error::new(format!(
+            "task {task} is held; release the hold first"
+        )));
     }
     if finish_retire.is_none() && crate::finish::running(ws, task)? {
         return Err(Error::new(format!("task {task} has a finish in progress")));
     }
-    let expected_head = finish_retire.as_ref().map(|fr| fr.acceptance.commit.as_str());
+    let expected_head = finish_retire
+        .as_ref()
+        .map(|fr| fr.acceptance.commit.as_str());
     let n = record.slot;
     let worktree = ws.slot_path(n)?;
     if worktree.join(".git").exists() {
-        let untracked_or_changed = repo::git(&worktree, &["status", "--porcelain", "--untracked-files=all"])?;
+        let untracked_or_changed = repo::git(
+            &worktree,
+            &["status", "--porcelain", "--untracked-files=all"],
+        )?;
         if !untracked_or_changed.is_empty() {
-            return Err(Error::new(format!("task {task} has uncommitted or untracked files in {}", worktree.display())));
+            return Err(Error::new(format!(
+                "task {task} has uncommitted or untracked files in {}",
+                worktree.display()
+            )));
         }
         let branch_ref = format!("refs/heads/{}", record.branch);
         let slot = repo::open_refs_only(&worktree)?;
         if let Some(tip_id) = repo::resolve(&slot, &branch_ref)? {
             let tip = tip_id.to_string();
             if let Some(expected) = expected_head
-                && tip != expected {
-                return Err(Error::new(format!("task {task} has commits after the integrated {expected}; retire it after the next finish")));
+                && tip != expected
+            {
+                return Err(Error::new(format!(
+                    "task {task} has commits after the integrated {expected}; retire it after the next finish"
+                )));
             }
-            let integrated_into = record.target.as_ref().map_or("refs/remotes/origin/HEAD".to_owned(), |t| format!("refs/remotes/origin/{t}"));
+            let integrated_into = record
+                .target
+                .as_ref()
+                .map_or("refs/remotes/origin/HEAD".to_owned(), |t| {
+                    format!("refs/remotes/origin/{t}")
+                });
             let published = tip == record.base
                 || match repo::resolve(&slot, &integrated_into)? {
                     Some(into) => repo::is_ancestor(&slot, tip_id, into)?,
                     None => false,
                 };
             if !published && !abandon {
-                return Err(Error::new(format!("task {task} has commits that are not in {integrated_into}")));
+                return Err(Error::new(format!(
+                    "task {task} has commits that are not in {integrated_into}"
+                )));
             }
             if !published && !on_remote_topic(&worktree, &record.branch, tip_id)? {
                 return Err(Error::new(format!(
@@ -398,7 +500,9 @@ fn clear_ignored(worktree: &Path) -> Result<()> {
     let head = slot.head_id()?.detach();
     let config = crate::config::repo_config(&slot, head)?;
     let pruned = config.slot_prune.iter().all(|step| {
-        let Some((program, rest)) = step.argv.split_first() else { return false };
+        let Some((program, rest)) = step.argv.split_first() else {
+            return false;
+        };
         repo::command(program)
             .args(rest)
             .current_dir(worktree)
@@ -408,13 +512,22 @@ fn clear_ignored(worktree: &Path) -> Result<()> {
             .status()
             .is_ok_and(|status| status.success())
     });
-    let cache = if pruned { config.slot_cache } else { Vec::new() };
+    let cache = if pruned {
+        config.slot_cache
+    } else {
+        Vec::new()
+    };
     // A pathspec exclusion does not keep an ignored directory from `clean -X`; an un-ignoring pattern does.
-    let mut args: Vec<String> = ["clean", "--quiet", "-d", "--force", "--force", "-X"].map(String::from).to_vec();
+    let mut args: Vec<String> = ["clean", "--quiet", "-d", "--force", "--force", "-X"]
+        .map(String::from)
+        .to_vec();
     for path in &cache {
         args.extend(["-e".into(), format!("!/{}", path.trim_matches('/'))]);
     }
-    repo::git(worktree, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    repo::git(
+        worktree,
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+    )?;
     Ok(())
 }
 
@@ -424,7 +537,11 @@ pub fn status(path: &Path, mut args: Args) -> Result<Value> {
         .map(FinishId::try_from)
         .transpose()
         .map_err(Error::new)?;
-    let only = args.optional_positional().map(TaskName::try_from).transpose().map_err(Error::new)?;
+    let only = args
+        .optional_positional()
+        .map(TaskName::try_from)
+        .transpose()
+        .map_err(Error::new)?;
     let only_requested = only.is_some();
     args.finish()?;
     let ws = Workspace::open(path)?;
@@ -432,7 +549,9 @@ pub fn status(path: &Path, mut args: Args) -> Result<Value> {
     let total = ws.slot_numbers(".json")?.len();
     let workers = ws.store.prepare_lock().with_file_name("");
     let background = lock_held(&ws.store.prepare_lock())
-        || Store::list(&workers, ".lock")?.iter().any(|name| lock_held(&workers.join(format!("{name}.lock"))));
+        || Store::list(&workers, ".lock")?
+            .iter()
+            .any(|name| lock_held(&workers.join(format!("{name}.lock"))));
     let slots = json!({ "total": total, "free": ws.free_slots()?.len() });
     if let Some(id) = finish_id {
         let finish = crate::finish::finish_status(&ws, &id, only.as_ref())?;
@@ -456,28 +575,39 @@ pub fn status(path: &Path, mut args: Args) -> Result<Value> {
     if only_requested {
         return Ok(json!({ "tasks": tasks, "slots": slots, "background": background }));
     }
-    Ok(json!({ "tasks": tasks, "unmanaged": unmanaged(&ws)?, "slots": slots, "background": background }))
+    Ok(
+        json!({ "tasks": tasks, "unmanaged": unmanaged(&ws)?, "slots": slots, "background": background }),
+    )
 }
 
 /// Work in this repository that no task owns, so no `wl` command would ever retire it: the main checkout when it is
 /// off the remote default branch or has changes to tracked files, and each worktree outside the slots folder.
 fn unmanaged(ws: &Workspace) -> Result<Vec<Value>> {
     let main = repo::open(&ws.layout.main_worktree)?;
-    let default = main.find_reference("refs/remotes/origin/HEAD").ok().and_then(|head| {
-        let target = head.target().try_name()?.as_bstr().to_string();
-        target.strip_prefix("refs/remotes/origin/").map(str::to_owned)
-    });
+    let default = main
+        .find_reference("refs/remotes/origin/HEAD")
+        .ok()
+        .and_then(|head| {
+            let target = head.target().try_name()?.as_bstr().to_string();
+            target
+                .strip_prefix("refs/remotes/origin/")
+                .map(str::to_owned)
+        });
     let branch = main.head_name()?.map(|name| name.shorten().to_string());
     let changes = repo::has_changes(&main)?;
     let mut found = Vec::new();
     if changes || branch.is_none() || branch != default {
-        found.push(json!({ "path": ws.layout.main_worktree, "branch": branch, "changes": changes }));
+        found
+            .push(json!({ "path": ws.layout.main_worktree, "branch": branch, "changes": changes }));
     }
     // Git records a worktree by its long path, while the repository may be named by a Windows short (8.3) one.
     let slots_root = std::fs::canonicalize(ws.slots_root()).ok();
     for worktree in main.worktrees()? {
         let path = worktree.base()?;
-        if slots_root.as_ref().is_some_and(|root| std::fs::canonicalize(&path).is_ok_and(|p| p.starts_with(root))) {
+        if slots_root
+            .as_ref()
+            .is_some_and(|root| std::fs::canonicalize(&path).is_ok_and(|p| p.starts_with(root)))
+        {
             continue;
         }
         let branch = worktree
@@ -504,7 +634,13 @@ pub fn hold(path: &Path, mut args: Args) -> Result<Value> {
     let ws = Workspace::open(path)?;
     crate::finish::housekeeping(&ws)?;
     ws.task(&task)?;
-    Store::write_json(&ws.store.hold(task.as_str()), &HoldRecord { version: VERSION, reason: reason.clone() })?;
+    Store::write_json(
+        &ws.store.hold(task.as_str()),
+        &HoldRecord {
+            version: VERSION,
+            reason: reason.clone(),
+        },
+    )?;
     Ok(json!({ "task": task, "hold": reason }))
 }
 
@@ -515,7 +651,8 @@ pub fn release_hold(path: &Path, mut args: Args) -> Result<Value> {
     let ws = Workspace::open(path)?;
     crate::finish::housekeeping(&ws)?;
     let hold_path = ws.store.hold(task.as_str());
-    let hold = Store::read_json::<HoldRecord>(&hold_path)?.ok_or_else(|| Error::new(format!("task {task} has no hold")))?;
+    let hold = Store::read_json::<HoldRecord>(&hold_path)?
+        .ok_or_else(|| Error::new(format!("task {task} has no hold")))?;
     Store::remove(&hold_path)?;
     Ok(json!({ "task": task, "released": hold.reason, "decision": decision }))
 }
@@ -544,7 +681,11 @@ pub fn prepare_slot(path: &Path, args: Args) -> Result<Value> {
         if Store::create_new(&ws.store.claim(n), PREPARING.as_bytes())? {
             let outcome: Result<bool> = (|| {
                 let moved = !repo::has_changes(&repo::open(&worktree)?)?
-                    && repo::git(&worktree, &["checkout", "--quiet", "--detach", &base.to_string()]).is_ok();
+                    && repo::git(
+                        &worktree,
+                        &["checkout", "--quiet", "--detach", &base.to_string()],
+                    )
+                    .is_ok();
                 if moved {
                     settle_index(&worktree);
                 }
@@ -582,14 +723,26 @@ fn settle_index(worktree: &Path) {
 
 pub(crate) fn spawn_detached(repo: &Path, args: &[&str]) {
     let _spawned = SpawnTrace;
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let mut command = Command::new(exe);
-    command.arg("--repo").arg(repo).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command
+        .arg("--repo")
+        .arg(repo)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation};
-        use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+        use windows_sys::Win32::Foundation::{
+            HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+        };
+        use windows_sys::Win32::System::Console::{
+            GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
         // Windows hands every inheritable handle to a child. Without this, the caller reading our stdout
         // would wait until the detached child exits.
         for std_handle in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
@@ -606,7 +759,8 @@ pub(crate) fn spawn_detached(repo: &Path, args: &[&str]) {
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
         // Background work must never take the CPU from a foreground command.
         const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
-        const FLAGS: u32 = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | BELOW_NORMAL_PRIORITY_CLASS;
+        const FLAGS: u32 =
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | BELOW_NORMAL_PRIORITY_CLASS;
         command.creation_flags(FLAGS | CREATE_BREAKAWAY_FROM_JOB);
         if command.spawn().is_ok() {
             return;

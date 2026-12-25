@@ -1,7 +1,7 @@
 use crate::error::{Error, Result};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::ffi::OsString;
 use std::sync::OnceLock;
 
 /// The caller's `EXEPATH`, kept when `wl` replaced it, so that the processes `wl` starts see the caller's environment.
@@ -17,18 +17,45 @@ static CALLER_EXEPATH: OnceLock<Option<OsString>> = OnceLock::new();
 pub fn prepare_environment() {
     #[cfg(windows)]
     {
-        let usable = |root: &Path| ["clangarm64", "ucrt64", "mingw64", "mingw32"].iter().filter(|c| root.join(c).is_dir()).count() == 1;
+        let usable = |root: &Path| {
+            ["clangarm64", "ucrt64", "mingw64", "mingw32"]
+                .iter()
+                .filter(|c| root.join(c).is_dir())
+                .count()
+                == 1
+        };
         let caller = std::env::var_os("EXEPATH");
         if caller.as_ref().is_some_and(|v| usable(Path::new(v))) {
             return;
         }
-        let Some(cache) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("wl").join("git-root")) else { return };
-        let cached = std::fs::read_to_string(&cache).ok().map(|s| PathBuf::from(s.trim())).filter(|r| r.join("cmd").is_dir());
-        crate::trace::point(if cached.is_some() { "git root from cache" } else { "git root not cached" });
+        let Some(cache) =
+            std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("wl").join("git-root"))
+        else {
+            return;
+        };
+        let cached = std::fs::read_to_string(&cache)
+            .ok()
+            .map(|s| PathBuf::from(s.trim()))
+            .filter(|r| r.join("cmd").is_dir());
+        crate::trace::point(if cached.is_some() {
+            "git root from cache"
+        } else {
+            "git root not cached"
+        });
         let root = cached.or_else(|| {
-            let exec_path = command("git").arg("--exec-path").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+            let exec_path = command("git")
+                .arg("--exec-path")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
             let exec_path = PathBuf::from(String::from_utf8(exec_path.stdout).ok()?.trim());
-            let root = exec_path.ancestors().find(|p| p.file_name().is_some_and(|n| n == "libexec"))?.parent()?.parent()?.to_path_buf();
+            let root = exec_path
+                .ancestors()
+                .find(|p| p.file_name().is_some_and(|n| n == "libexec"))?
+                .parent()?
+                .parent()?
+                .to_path_buf();
             if !root.join("cmd").is_dir() {
                 return None;
             }
@@ -77,12 +104,21 @@ pub struct Layout {
 pub fn layout(path: &Path) -> Result<Layout> {
     let root = std::path::absolute(path).map_err(|e| Error::io(path, e))?;
     let dot_git = root.join(".git");
-    let meta = std::fs::metadata(&dot_git).map_err(|_| Error::new(format!("{} is not the top of a Git checkout", root.display())))?;
+    let meta = std::fs::metadata(&dot_git).map_err(|_| {
+        Error::new(format!(
+            "{} is not the top of a Git checkout",
+            root.display()
+        ))
+    })?;
     let common_dir = if meta.is_dir() {
         dot_git
     } else {
         let text = std::fs::read_to_string(&dot_git).map_err(|e| Error::io(&dot_git, e))?;
-        let git_dir = text.trim().strip_prefix("gitdir:").map(str::trim).ok_or_else(|| Error::new(format!("{} is not a gitdir file", dot_git.display())))?;
+        let git_dir = text
+            .trim()
+            .strip_prefix("gitdir:")
+            .map(str::trim)
+            .ok_or_else(|| Error::new(format!("{} is not a gitdir file", dot_git.display())))?;
         let git_dir = lexical(&root.join(git_dir));
         match std::fs::read_to_string(git_dir.join("commondir")) {
             Ok(common) => lexical(&git_dir.join(common.trim())),
@@ -92,9 +128,14 @@ pub fn layout(path: &Path) -> Result<Layout> {
     let main_worktree = common_dir
         .parent()
         .filter(|_| common_dir.file_name().is_some_and(|n| n == ".git"))
-        .ok_or_else(|| Error::new("wl needs a repository whose main worktree holds the .git directory"))?
+        .ok_or_else(|| {
+            Error::new("wl needs a repository whose main worktree holds the .git directory")
+        })?
         .to_path_buf();
-    Ok(Layout { common_dir, main_worktree })
+    Ok(Layout {
+        common_dir,
+        main_worktree,
+    })
 }
 
 /// Removes `.` and `..` components without touching the file system.
@@ -156,11 +197,17 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 }
 
 /// Whether `ancestor` is `descendant` or one of its ancestors, as `git merge-base --is-ancestor` answers it.
-pub fn is_ancestor(repo: &gix::Repository, ancestor: gix::ObjectId, descendant: gix::ObjectId) -> Result<bool> {
+pub fn is_ancestor(
+    repo: &gix::Repository,
+    ancestor: gix::ObjectId,
+    descendant: gix::ObjectId,
+) -> Result<bool> {
     if ancestor == descendant {
         return Ok(true);
     }
-    Ok(repo.merge_base(ancestor, descendant)?.is_some_and(|base| base.detach() == ancestor))
+    Ok(repo
+        .merge_base(ancestor, descendant)?
+        .is_some_and(|base| base.detach() == ancestor))
 }
 
 /// The object a reference points at after peeling, or `None` when the reference does not exist.
@@ -174,13 +221,19 @@ pub fn resolve(repo: &gix::Repository, name: &str) -> Result<Option<gix::ObjectI
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut command = command("git");
     // Automatic gc and maintenance would hold ref locks that a foreground command then waits for.
-    command.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-C"]).arg(dir).args(args).stdin(Stdio::null());
+    command
+        .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-C"])
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::null());
     crate::trace::point(&format!("git {} start", args.first().unwrap_or(&"")));
     let output = command
         .output()
         .map_err(|e| Error::new(format!("cannot start git: {e}")))?;
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_owned())
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .trim_end()
+            .to_owned())
     } else {
         // A merge reports its conflicts on stdout.
         Err(Error::new(format!(
@@ -193,19 +246,35 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
 }
 
 /// Points a clean checkout that sits on `base` at a new branch `branch`, without touching its files.
-pub fn start_branch_in_place(slot: &gix::Repository, branch: &str, base: gix::ObjectId) -> Result<()> {
-    use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+pub fn start_branch_in_place(
+    slot: &gix::Repository,
+    branch: &str,
+    base: gix::ObjectId,
+) -> Result<()> {
     use gix::refs::Target;
+    use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
     let name: gix::refs::FullName = format!("refs/heads/{branch}").try_into()?;
-    let log = |message: &str| LogChange { mode: RefLog::AndReference, force_create_reflog: false, message: message.into() };
+    let log = |message: &str| LogChange {
+        mode: RefLog::AndReference,
+        force_create_reflog: false,
+        message: message.into(),
+    };
     slot.edit_references([
         RefEdit {
-            change: Change::Update { log: log("wl begin"), expected: PreviousValue::MustNotExist, new: Target::Object(base) },
+            change: Change::Update {
+                log: log("wl begin"),
+                expected: PreviousValue::MustNotExist,
+                new: Target::Object(base),
+            },
             name: name.clone(),
             deref: false,
         },
         RefEdit {
-            change: Change::Update { log: log("wl begin: checkout"), expected: PreviousValue::Any, new: Target::Symbolic(name) },
+            change: Change::Update {
+                log: log("wl begin: checkout"),
+                expected: PreviousValue::Any,
+                new: Target::Symbolic(name),
+            },
             name: "HEAD".try_into()?,
             deref: false,
         },

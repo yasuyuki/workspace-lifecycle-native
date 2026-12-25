@@ -56,7 +56,8 @@ fn blob(repo: &gix::Repository, commit: gix::ObjectId, path: &str) -> Result<Opt
 pub fn repo_config(repo: &gix::Repository, commit: gix::ObjectId) -> Result<RepoConfig> {
     match blob(repo, commit, ".lifecycle.toml")? {
         Some(bytes) => {
-            let text = String::from_utf8(bytes).map_err(|_| Error::new(".lifecycle.toml is not UTF-8"))?;
+            let text =
+                String::from_utf8(bytes).map_err(|_| Error::new(".lifecycle.toml is not UTF-8"))?;
             toml::from_str(&text).map_err(|e| Error::new(format!(".lifecycle.toml: {e}")))
         }
         None => Ok(RepoConfig::default()),
@@ -64,9 +65,13 @@ pub fn repo_config(repo: &gix::Repository, commit: gix::ObjectId) -> Result<Repo
 }
 
 /// The checks `.github/required-checks.json` declares in the commit, the file the legacy lifecycle also reads.
-pub fn required_checks(repo: &gix::Repository, commit: gix::ObjectId) -> Result<Vec<RequiredCheck>> {
+pub fn required_checks(
+    repo: &gix::Repository,
+    commit: gix::ObjectId,
+) -> Result<Vec<RequiredCheck>> {
     match blob(repo, commit, ".github/required-checks.json")? {
-        Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| Error::new(format!(".github/required-checks.json: {e}"))),
+        Some(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|e| Error::new(format!(".github/required-checks.json: {e}"))),
         None => Ok(Vec::new()),
     }
 }
@@ -102,15 +107,21 @@ pub fn machine_config_path() -> Option<PathBuf> {
     let dir = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {
-        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
     }?;
     Some(dir.join("wl").join("config.json"))
 }
 
 pub fn machine_config() -> Result<MachineConfig> {
-    let Some(path) = machine_config_path() else { return Ok(MachineConfig::default()) };
+    let Some(path) = machine_config_path() else {
+        return Ok(MachineConfig::default());
+    };
     match std::fs::read(&path) {
-        Ok(bytes) => parse_machine_config(&bytes).map_err(|e| Error::new(format!("{}: {e}", path.display()))),
+        Ok(bytes) => {
+            parse_machine_config(&bytes).map_err(|e| Error::new(format!("{}: {e}", path.display())))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(MachineConfig::default()),
         Err(e) => Err(Error::io(&path, e)),
     }
@@ -120,7 +131,11 @@ fn parse_machine_config(bytes: &[u8]) -> std::result::Result<MachineConfig, Stri
     let config: MachineConfig = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if let Some(offload) = &config.offload {
         let wsl = offload.prefix.first().is_some_and(|program| {
-            let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+            let name = program
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(program)
+                .to_ascii_lowercase();
             name == "wsl" || name == "wsl.exe"
         });
         if wsl && offload.prefix.last().is_some_and(|last| last == "--") {
@@ -138,8 +153,12 @@ mod tests {
     fn a_wsl_offload_prefix_ending_in_double_dash_is_refused() {
         let refused = parse_machine_config(br#"{"offload":{"prefix":["C:\\Windows\\System32\\wsl.exe","-d","Ubuntu","--"],"root":"/home/u/o"}}"#);
         assert!(refused.unwrap_err().contains("\"-e\""));
-        let accepted = parse_machine_config(br#"{"offload":{"prefix":["wsl.exe","-d","Ubuntu","-e"],"root":"/home/u/o"}}"#);
+        let accepted = parse_machine_config(
+            br#"{"offload":{"prefix":["wsl.exe","-d","Ubuntu","-e"],"root":"/home/u/o"}}"#,
+        );
         assert!(accepted.is_ok());
-        assert!(parse_machine_config(br#"{"offload":{"prefix":["env","--"],"root":"/o"}}"#).is_ok());
+        assert!(
+            parse_machine_config(br#"{"offload":{"prefix":["env","--"],"root":"/o"}}"#).is_ok()
+        );
     }
 }

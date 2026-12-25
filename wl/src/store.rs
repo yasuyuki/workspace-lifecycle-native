@@ -13,27 +13,71 @@ pub struct Store {
 static TEMP_SEQ: AtomicU32 = AtomicU32::new(0);
 
 impl Store {
-    pub fn new(common_dir: &Path) -> Self { Self { root: common_dir.join("wl") } }
+    pub fn new(common_dir: &Path) -> Self {
+        Self {
+            root: common_dir.join("wl"),
+        }
+    }
 
-    pub fn tasks_dir(&self) -> PathBuf { self.root.join("tasks") }
-    pub fn slots_dir(&self) -> PathBuf { self.root.join("slots") }
-    pub fn task(&self, task: &str) -> PathBuf { self.tasks_dir().join(format!("{task}.json")) }
-    pub fn hold(&self, task: &str) -> PathBuf { self.root.join("holds").join(format!("{task}.json")) }
-    pub fn slot(&self, slot: u32) -> PathBuf { self.slots_dir().join(format!("{slot}.json")) }
-    pub fn retirement_lock(&self) -> PathBuf { self.slots_dir().join("retirement.lock") }
-    pub fn finishes_dir(&self) -> PathBuf { self.root.join("finishes") }
-    pub fn acceptance(&self, task: &str) -> PathBuf { self.finishes_dir().join(task).join("accept.json") }
-    pub fn progress(&self, task: &str) -> PathBuf { self.finishes_dir().join(task).join("progress.json") }
-    pub fn runs_dir(&self) -> PathBuf { self.root.join("runs") }
-    pub fn run(&self, id: &str) -> PathBuf { self.runs_dir().join(format!("{id}.json")) }
-    pub fn worker_lock(&self, task: &str) -> PathBuf { self.root.join("workers").join(format!("{task}.lock")) }
-    pub fn queue_dir(&self, target: &str) -> PathBuf { self.root.join("queue").join(target.replace('/', "%2F")) }
-    pub fn task_lock(&self, task: &str) -> PathBuf { self.root.join("locks").join(format!("{task}.lock")) }
-    pub fn integration_lock(&self, target: &str) -> PathBuf { self.root.join("queue").join(format!("{}.lock", target.replace('/', "%2F"))) }
-    pub fn notices_dir(&self) -> PathBuf { self.root.join("notices") }
-    pub fn log(&self, task: &str, attempt: u32) -> PathBuf { self.root.join("logs").join(format!("{task}-{attempt}.log")) }
-    pub fn prepare_lock(&self) -> PathBuf { self.root.join("workers").join("prepare.lock") }
-    pub fn claim(&self, slot: u32) -> PathBuf { self.slots_dir().join(format!("{slot}.claim")) }
+    pub fn tasks_dir(&self) -> PathBuf {
+        self.root.join("tasks")
+    }
+    pub fn slots_dir(&self) -> PathBuf {
+        self.root.join("slots")
+    }
+    pub fn task(&self, task: &str) -> PathBuf {
+        self.tasks_dir().join(format!("{task}.json"))
+    }
+    pub fn hold(&self, task: &str) -> PathBuf {
+        self.root.join("holds").join(format!("{task}.json"))
+    }
+    pub fn slot(&self, slot: u32) -> PathBuf {
+        self.slots_dir().join(format!("{slot}.json"))
+    }
+    pub fn retirement_lock(&self) -> PathBuf {
+        self.slots_dir().join("retirement.lock")
+    }
+    pub fn finishes_dir(&self) -> PathBuf {
+        self.root.join("finishes")
+    }
+    pub fn acceptance(&self, task: &str) -> PathBuf {
+        self.finishes_dir().join(task).join("accept.json")
+    }
+    pub fn progress(&self, task: &str) -> PathBuf {
+        self.finishes_dir().join(task).join("progress.json")
+    }
+    pub fn runs_dir(&self) -> PathBuf {
+        self.root.join("runs")
+    }
+    pub fn run(&self, id: &str) -> PathBuf {
+        self.runs_dir().join(format!("{id}.json"))
+    }
+    pub fn worker_lock(&self, task: &str) -> PathBuf {
+        self.root.join("workers").join(format!("{task}.lock"))
+    }
+    pub fn queue_dir(&self, target: &str) -> PathBuf {
+        self.root.join("queue").join(target.replace('/', "%2F"))
+    }
+    pub fn task_lock(&self, task: &str) -> PathBuf {
+        self.root.join("locks").join(format!("{task}.lock"))
+    }
+    pub fn integration_lock(&self, target: &str) -> PathBuf {
+        self.root
+            .join("queue")
+            .join(format!("{}.lock", target.replace('/', "%2F")))
+    }
+    pub fn notices_dir(&self) -> PathBuf {
+        self.root.join("notices")
+    }
+    pub fn log(&self, task: &str, attempt: u32) -> PathBuf {
+        self.root.join("logs").join(format!("{task}-{attempt}.log"))
+    }
+    pub fn prepare_lock(&self) -> PathBuf {
+        self.root.join("workers").join("prepare.lock")
+    }
+    pub fn claim(&self, slot: u32) -> PathBuf {
+        self.slots_dir().join(format!("{slot}.claim"))
+    }
 
     pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
         match fs::read(path) {
@@ -84,7 +128,10 @@ impl Store {
 
     /// As `write_json`, flushed to disk first: background progress has no command to run again.
     pub fn write_durable<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-        Self::replace(path, Self::temp_beside_flushed(path, &to_json(value), true)?)
+        Self::replace(
+            path,
+            Self::temp_beside_flushed(path, &to_json(value), true)?,
+        )
     }
 
     fn replace(path: &Path, temp: PathBuf) -> Result<()> {
@@ -108,7 +155,12 @@ impl Store {
     /// Creates `path` with `bytes` only if it does not exist yet. Returns false when it already exists.
     /// A reader may see the file empty until its content is written; `read_json` treats that as absent.
     pub fn create_new(path: &Path, bytes: &[u8]) -> Result<bool> {
-        let open = || fs::OpenOptions::new().write(true).create_new(true).open(path);
+        let open = || {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+        };
         let mut file = match open() {
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 let dir = path.parent().expect("state paths have a parent");
@@ -118,7 +170,10 @@ impl Store {
             other => other,
         };
         match &mut file {
-            Ok(file) => file.write_all(bytes).map(|_| true).map_err(|e| Error::io(path, e)),
+            Ok(file) => file
+                .write_all(bytes)
+                .map(|_| true)
+                .map_err(|e| Error::io(path, e)),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
             Err(e) => Err(Error::new(format!("{}: {e}", path.display()))),
         }
@@ -139,7 +194,12 @@ impl Store {
     pub fn lock_exclusive(path: &Path) -> Result<fs::File> {
         let dir = path.parent().expect("lock paths have a parent");
         fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
-        let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).map_err(|e| Error::io(path, e))?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .map_err(|e| Error::io(path, e))?;
         file.lock().map_err(|e| Error::io(path, e))?;
         Ok(file)
     }
@@ -147,7 +207,12 @@ impl Store {
     pub fn try_lock_exclusive(path: &Path) -> Result<Option<fs::File>> {
         let dir = path.parent().expect("lock paths have a parent");
         fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
-        let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).map_err(|e| Error::io(path, e))?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .map_err(|e| Error::io(path, e))?;
         match file.try_lock() {
             Ok(()) => Ok(Some(file)),
             Err(fs::TryLockError::WouldBlock) => Ok(None),
@@ -185,7 +250,8 @@ impl Store {
             let name = entry.map_err(|e| Error::io(dir, e))?.file_name();
             let name = name.to_string_lossy();
             if !name.starts_with('.')
-                && let Some(stem) = name.strip_suffix(suffix) {
+                && let Some(stem) = name.strip_suffix(suffix)
+            {
                 names.push(stem.to_owned());
             }
         }
