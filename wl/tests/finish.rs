@@ -719,6 +719,70 @@ fn a_required_check_needs_action(last: &str, details: &[&str]) {
     let _ = worktree;
 }
 
+#[test]
+fn wait_leaves_the_notice_of_another_finish_unread() {
+    let f = Fixture::new(None);
+    f.begin_with_commit("alpha", "b.txt", "b\n");
+    f.begin_with_commit("beta", "c.txt", "c\n");
+    let toml =
+        format!("[[validation]]\nargv = [\"{PYTHON}\", \"-c\", \"import time; time.sleep(4)\"]\n");
+    let gamma = f.begin_with_commit("gamma", ".lifecycle.toml", &toml);
+    assert!(gamma.exists());
+    let id = |out: Value| out["id"].as_str().unwrap().to_owned();
+    // gamma is last in the queue, so alpha and beta end while the wait for gamma polls.
+    let alpha = id(f.wl(&["finish", "alpha"]));
+    let beta = id(f.wl(&["finish", "beta"]));
+    let gamma = id(f.wl(&["finish", "gamma"]));
+    let tasks = |out: &Value| -> Vec<String> {
+        out["notices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|n| n["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let waited = f.wl(&["wait", "--finish", &gamma]);
+    assert_eq!(waited["finish"]["stage"], "integrated", "{waited}");
+    assert!(
+        tasks(&waited).iter().all(|n| *n == gamma),
+        "a wait takes only its own finish's notices: {waited}"
+    );
+    let status = f.wl(&["status"]);
+    let left = tasks(&status);
+    assert!(left.contains(&alpha) && left.contains(&beta), "{status}");
+}
+
+/// Two clones with one folder name share the offload root but not the integration lock (#20).
+#[cfg(unix)]
+#[test]
+fn clones_with_the_same_folder_name_validate_in_their_own_offload_directories() {
+    let offload = tempfile::tempdir().unwrap();
+    let record = offload.path().join("record.txt");
+    let toml = format!(
+        "[[validation]]\nargv = [\"sh\", \"-c\", \"pwd >> {}\"]\nwhere = \"any\"\n",
+        record.display()
+    );
+    let clones = [Fixture::new(Some(&toml)), Fixture::new(Some(&toml))];
+    for f in &clones {
+        let config = serde_json::json!({
+            "preflight": [PYTHON, f.dir.path().join("preflight.py"), "{repo}", f.decision],
+            "offload": { "prefix": ["env"], "root": offload.path().join("root") },
+        });
+        std::fs::write(f.dir.path().join("config.json"), config.to_string()).unwrap();
+        for task in ["alpha", "beta"] {
+            f.begin_with_commit(task, &format!("{task}.txt"), "b\n");
+            f.wl(&["finish", task]);
+            f.wait_for(task, "integrated");
+        }
+    }
+    let text = std::fs::read_to_string(&record).unwrap();
+    let dirs: Vec<&str> = text.lines().collect();
+    assert_eq!(dirs.len(), 4, "{dirs:?}");
+    assert_eq!(dirs[0], dirs[1], "one clone keeps its directory");
+    assert_eq!(dirs[2], dirs[3], "one clone keeps its directory");
+    assert_ne!(dirs[0], dirs[2], "each clone has its own directory");
+}
+
 #[cfg(unix)]
 #[test]
 fn any_steps_run_in_the_offload_directory_with_fresh_file_times_and_windows_steps_run_here() {
@@ -750,10 +814,8 @@ fn any_steps_run_in_the_offload_directory_with_fresh_file_times_and_windows_step
         .collect();
     assert_eq!(lines.len(), 2, "{lines:?}");
     let any: Vec<&str> = lines[0].split(' ').collect();
-    assert_eq!(
-        any[0],
-        offload_root.join("product-main").display().to_string()
-    );
+    let prefix = offload_root.join("product-main-").display().to_string();
+    assert!(any[0].starts_with(&prefix), "{lines:?}");
     assert_eq!(any[1], "offloaded");
     assert!(
         any[2].parse::<f64>().unwrap() >= started - 1.0,

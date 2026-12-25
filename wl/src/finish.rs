@@ -149,8 +149,9 @@ fn wait_argv(ws: &Workspace, task: &TaskName, id: &FinishId) -> Vec<String> {
     ]
 }
 
-/// Blocks until the finish `id` ends as `Stage::is_terminal` defines it. Each poll runs the same housekeeping as any
-/// command, so a stopped worker restarts and a crashed retirement is finalized while this waits.
+/// Blocks until the finish `id` ends as `Stage::is_terminal` defines it. Each poll recovers background work as any
+/// command does, so a stopped worker restarts and a crashed retirement is finalized while this waits. Notices stay
+/// unread until the end, and only this finish's are taken: one held here is lost if the wait is stopped (#20).
 pub fn wait(path: &Path, mut args: Args) -> Result<Value> {
     let id = FinishId::try_from(args.required("finish")?).map_err(Error::new)?;
     let task = args
@@ -161,9 +162,10 @@ pub fn wait(path: &Path, mut args: Args) -> Result<Value> {
     args.finish()?;
     let ws = Workspace::open(path)?;
     loop {
-        housekeeping(&ws)?;
+        recover(&ws)?;
         let finish = finish_status(&ws, &id, task.as_ref())?;
         if finish["done"] == true {
+            collect_notices(&ws, Some(&id))?;
             if finish["stage"] == json!(Stage::NeedsAction) {
                 let detail = finish["detail"].as_str().unwrap_or("no detail").to_owned();
                 return Err(Error::needs_action(
@@ -321,13 +323,19 @@ fn needs_queue(ws: &Workspace, task: &TaskName) -> Result<bool> {
 
 static NOTICES: std::sync::Mutex<Vec<Notice>> = std::sync::Mutex::new(Vec::new());
 
-/// The notices housekeeping handed over; the command prints them with its own result.
+/// The notices `collect_notices` handed over; the command prints them with its own result.
 pub(crate) fn take_notices() -> Vec<Notice> {
     std::mem::take(&mut NOTICES.lock().unwrap())
 }
 
-/// Run by every command: reclaims orphan slot claims, restarts any worker whose lock dropped, and hands over notices.
+/// Run by every command but `wait`: recovers background work and hands over every unread notice.
 pub(crate) fn housekeeping(ws: &Workspace) -> Result<()> {
+    recover(ws)?;
+    collect_notices(ws, None)
+}
+
+/// Reclaims orphan slot claims, finalizes crashed retirements, and restarts any worker whose lock dropped.
+fn recover(ws: &Workspace) -> Result<()> {
     ws.reclaim_orphan_claims()?;
     for task in Store::list_dirs(&ws.store.finishes_dir())? {
         let Ok(task) = TaskName::try_from(task) else {
@@ -342,10 +350,17 @@ pub(crate) fn housekeeping(ws: &Workspace) -> Result<()> {
             spawn_detached(&ws.layout.main_worktree, &["__work", task.as_str()]);
         }
     }
+    Ok(())
+}
+
+/// Takes the unread notices, or only those of the finish `only`, off the disk for the command to print.
+fn collect_notices(ws: &Workspace, only: Option<&FinishId>) -> Result<()> {
     let mut notices = Vec::new();
     for name in Store::list(&ws.store.notices_dir(), ".json")? {
         let path = ws.store.notices_dir().join(format!("{name}.json"));
-        if let Some(notice) = Store::read_json::<Notice>(&path)? {
+        if let Some(notice) = Store::read_json::<Notice>(&path)?
+            && only.is_none_or(|id| notice.id.as_ref() == Some(id))
+        {
             Store::remove(&path)?;
             notices.push(notice);
         }
@@ -874,8 +889,10 @@ impl Worker<'_> {
         Ok((base, merged))
     }
 
-    /// Writes the prepared commit's files into the offload host's directory for this repository and target. The
-    /// directory's path stays the same so the host's build caches keep it; `tar -m` gives every file the current
+    /// Writes the prepared commit's files into the offload host's directory for this clone and target. The
+    /// directory's path stays the same so the host's build caches keep it. Its name carries a digest of the clone's path
+    /// and the target, because the integration lock that keeps two validations apart is per clone and target, while
+    /// clones with the same folder name share the root (#20). `tar -m` gives every file the current
     /// time, because the commit time is older than the last build and cargo would take changed sources as fresh.
     fn export(&self, offload: &config::Offload, commit: &str) -> Result<String> {
         let name = self
@@ -885,11 +902,20 @@ impl Worker<'_> {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let clone = &self.ws.layout.common_dir;
+        let clone = std::fs::canonicalize(clone).map_err(|e| Error::io(clone, e))?;
+        let digest = gix::objs::compute_hash(
+            gix::hash::Kind::Sha1,
+            gix::objs::Kind::Blob,
+            format!("{}\n{}", clone.display(), self.acceptance.target).as_bytes(),
+        )
+        .map_err(|e| Error::new(format!("offload directory name: {e}")))?;
         let dir = format!(
-            "{}/{}-{}",
+            "{}/{}-{}-{}",
             offload.root.trim_end_matches('/'),
             name,
-            self.acceptance.target.replace('/', "-")
+            self.acceptance.target.replace('/', "-"),
+            digest.to_hex_with_len(12)
         );
         let mut archive = crate::repo::command("git")
             .args(["-c", "gc.auto=0", "-C"])

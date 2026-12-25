@@ -50,7 +50,7 @@ push 判定が読む private policy の path は repository に置かず、user 
 | `wl begin <task> [--target <branch>]` | 空いている slot を選び、base から topic branch を作って切り替える。base は fetch せず、最後に fetch した `origin/HEAD`（`--target` があれば `origin/<branch>`）を使う。`--target` の branch が、その task の統合先になる。空きの slot が base にあれば ref を動かすだけで、file は書かない。空きが無くなったら、次の slot の準備を background で始める | runner で p90 46〜48 ms。空きが無いときだけ 0.3〜0.5 s（推定、まれ） |
 | `wl status [TASK] [--finish ID]` | task の state file と未読の通知を読む。`--finish ID` を指定すると退役後もその実行の結果を返す。TASK も `--finish` も無いときは、どの task も持たない作業を `unmanaged` に並べる。既定 branch 以外にいるか、追跡 file に変更がある main checkout と、slots の folder の外にある worktree で、どの command も退役させないので残り続ける（#10） | runner で p90 12〜17 ms。`unmanaged` の確認で Windows controller の実測は p90 18 ms から 28〜31 ms |
 | `wl finish [--retire]` | HEAD を確定した commit として記録し、実行 `id` と受付順の file を作り、worker を起動して戻る。checkout に未 commit の変更や未追跡の file があるかは、Windows で約 20 ms かかるので worker が調べ、統合の知らせに添える | 数 ms と process の起動 |
-| `wl wait [TASK] --finish ID` | finish の終わり（統合、`--retire` では退役、needs-action）まで待ち、最後の finish を出す。統合か退役で exit 0、needs-action で exit 1。`wl finish` の出力の `wait_argv` がこの command である。待つ間も 2 秒ごとに housekeeping を行う（ADR 0018） | 呼び手が選んで待つので、command latency の対象外 |
+| `wl wait [TASK] --finish ID` | finish の終わり（統合、`--retire` では退役、needs-action）まで待ち、最後の finish を出す。統合か退役で exit 0、needs-action で exit 1。`wl finish` の出力の `wait_argv` がこの command である。待つ間も 2 秒ごとに、止まった worker を起動し直す。知らせは自分の finish のものだけを、終わってから取る（ADR 0018） | 呼び手が選んで待つので、command latency の対象外 |
 | `wl hold` / `wl release-hold` | state file を書き換える | 数 ms |
 | `wl retire` | 明示の退役。slot を空きに戻す | 差分の書込み |
 | `wl preflight [REPO] [--user-intent ...] [--temporary] [--oss ...] [--policy PATH]` | push 判定。legacy の `workspace_lifecycle.push` と同じ JSON と exit status（push 0、hold 10、ask 11）を返す。push はしない | git の読取りと GitHub API 1 回 |
@@ -93,9 +93,9 @@ stateDiagram-v2
 
 user ごとの設定 file の `offload` に、WSL で command を実行する前置き（例 `["wsl.exe", "-d", "Ubuntu-26.04", "-u", "wl-offload", "-e"]`）と、WSL 内の root を書く。設定が無ければ、`any` の手順も Windows で走る。
 
-1. worker は、merge 済みの commit を `git archive` で書き出し、前置きを通して WSL 内の `<root>/<repository>-<統合先>` へ展開する。展開の前に、前の内容は消す。
+1. worker は、merge 済みの commit を `git archive` で書き出し、前置きを通して WSL 内の `<root>/<repository>-<統合先>-<clone と統合先の digest>` へ展開する。folder 名が同じ別の clone とは、展開先を共有しない。展開の前に、前の内容は消す。
 2. 展開は `tar -m` で行い、file の時刻を展開した時刻にする。archive の時刻は commit の時刻で、前回の build より古いので、cargo は変わった source を新しくないと判断してしまう。
-3. 展開先は毎回消すので、`target/` に build を残せない。offload user の cargo 設定で build-dir を展開先の外（例 `~/.cache/cargo-build/{workspace-path-hash}`）に置く。展開先の path は repository と統合先ごとに固定なので、前回の build を再利用する。
+3. 展開先は毎回消すので、`target/` に build を残せない。offload user の cargo 設定で build-dir を展開先の外（例 `~/.cache/cargo-build/{workspace-path-hash}`）に置く。展開先の path は clone と統合先ごとに固定なので、前回の build を再利用する。
 4. 宣言された command をその directory で実行し、出力は Windows 側の log に残す。
 
 `/mnt/c` を経由する読み書きはしない。offload する手順は commit の内容だけを入力にする。

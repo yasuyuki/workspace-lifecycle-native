@@ -52,7 +52,7 @@ _Avoid_: finish の完了、統合
 _Avoid_: 完了、merged（統合先へ push する前から値がある）、`ok: false`（終わった後も true のまま）
 
 **Notice**:
-finish end を、その repository で次に結果を出力する command が一度だけ伝える知らせ。どの session に伝わるかは決まらない。結果の正本ではなく、結果は finish の ID で何度でも読める。
+finish end を、その repository で次に実行した command が一度だけ伝える知らせ。どの session に伝わるかは決まらない。ただし、一つの finish end を待つ command は、その finish の知らせだけを伝える。結果の正本ではなく、結果は finish の ID で何度でも読める。
 _Avoid_: 結果、トースト通知
 
 **Worker**:

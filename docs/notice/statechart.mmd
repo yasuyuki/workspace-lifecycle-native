@@ -7,49 +7,30 @@ stateDiagram-v2
     lg1: notice
     lg2: attention
     lg3: done
-    lg4: Breaks EndedFinishGetsNotice
-    lg5: Path to the EndedFinishGetsNotice bug
   }
   class lg0 blue
   class lg1 purple
   class lg2 orange
   class lg3 teal
-  class lg4 breaks
-  class lg5 bugPath
   s0: background work 中
   s1: worker が停止#12289;次の command 待ち
   s2: 終わりを記録済み#12289;知らせは未作成
   s3: 終わったが知らせは作られない
   s4: 知らせが未読
-  s5: 別の finish の wl wait が知らせを預かり中
-  s6: 知らせを表示済み
-  s7: 知らせは出ず#12289;ID で結果を読んだ
-  s8: 預かった知らせが消えた
+  s5: 知らせを表示済み
+  s6: 知らせは出ず#12289;ID で結果を読んだ
   [*] --> s0
   s0 --> s1: worker が落ちる
   s0 --> s2: 統合#12289;退役#12289;needs-action のどれかで終わる
   s1 --> s0: 次の command が worker を起動し直す
   s2 --> s3: worker が落ちる
   s2 --> s4: worker が知らせを作る
-  s3 --> s7: wl wait か wl status に finish の ID を渡す
-  s4 --> s5: 別の finish の wl wait が知らせを取る
-  s4 --> s6: 次の command が知らせを表示する
-  s5 --> s6: その wl wait が終わり#12289;知らせを表示する
-  s5 --> s8: その wl wait が途中で止められる
-  s8 --> s7: wl wait か wl status に finish の ID を渡す
-  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  s3 --> s6: wl wait か wl status に finish の ID を渡す
+  s4 --> s5: 次の command が知らせを表示する
   class s0 blue
-  class s0 bugPath
   class s1 orange
   class s2 purple
-  class s2 bugPath
   class s3 orange
-  class s3 breaks
-  class s3 bugPath
   class s4 purple
-  class s5 purple
+  class s5 teal
   class s6 teal
-  class s7 teal
-  class s7 breaks
-  class s8 orange
-  class s8 breaks

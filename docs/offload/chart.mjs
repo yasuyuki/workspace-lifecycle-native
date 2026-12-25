@@ -7,7 +7,7 @@ export const state = (v) => {
 };
 export const step = (a) => ({
   FirstExports: "先の finish が自分の commit を展開する",
-  SecondExports: "後の finish が展開先を自分の commit で置き換える",
+  SecondExports: "後の finish が自分の commit を展開する",
   FirstStepsEnd: "先の finish の検証が終わる",
   SecondStepsEnd: "後の finish の検証が終わる",
   Done: null,
