@@ -25,6 +25,7 @@ gh run download --repo yasuyuki/workspace-lifecycle-native --name wl-windows-x64
 
 - [Cross-tool statechart and TLA+ model](docs/cross-tool/README.md) for retirement, Issue closing, and legacy install dependencies.
 - [Retirement and abandonment statechart and TLA+ model](docs/retire/README.md) for `retire --abandon`.
+- [Finish result notice statechart and TLA+ model](docs/notice/README.md) and [offload directory statechart and TLA+ model](docs/offload/README.md). Each has a rule that breaks today (#20).
 - Statecharts: [task lifecycle](docs/lifecycle-statechart.mmd), [finish and target integration](docs/lifecycle-finish-integration.mmd), [slot and claim lifecycle](docs/lifecycle-slot-claims.mmd), and [required checks](docs/lifecycle-required-checks.mmd).
 - Live CLI checks, each with `--help`: [verify.py](skills/verify-wl/scripts/verify.py) builds and drives `wl` on disposable repos; [verify_required_checks.py](skills/verify-wl/scripts/verify_required_checks.py) drives a supplied `wl` against a loopback GitHub API.
 - TLA+ model checks of the code, each `scripts/check.py --mutants` with `--changed` for covered source changed since the last confirmation: [finish integration](skills/verify-finish-integration/), [slot claims](skills/verify-slot-claims/), and [required checks](skills/verify-required-checks/).

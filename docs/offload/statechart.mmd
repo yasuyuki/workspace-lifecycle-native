@@ -1,0 +1,51 @@
+---
+title: "WSL offload directory used by two finishes"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: work
+    lg1: attention
+    lg2: done
+    lg3: Breaks ValidatesItsOwnCommit
+    lg4: Path to the ValidatesItsOwnCommit bug
+  }
+  class lg0 blue
+  class lg1 orange
+  class lg2 teal
+  class lg3 breaks
+  class lg4 bugPath
+  s0: 先は展開前#12289;後は展開前
+  s1: 先が検証中#12289;後は展開前
+  s2: 先は検証済み#12289;後は展開前
+  s3: 先が検証中のまま#12289;展開先は後の commit#65288;後が検証中#65289;
+  s4: 先は検証済み#12289;後が検証中
+  s5: 先は後の commit の file で検証済み#65288;後が検証中#65289;
+  s6: 先が検証中のまま#12289;展開先は後の commit#65288;後は検証済み#65289;
+  s7: 先は検証済み#12289;後は検証済み
+  s8: 先は後の commit の file で検証済み#65288;後は検証済み#65289;
+  [*] --> s0
+  s0 --> s1: 先の finish が自分の commit を展開する
+  s1 --> s2: 先の finish の検証が終わる
+  s1 --> s3: 後の finish が展開先を自分の commit で置き換える
+  s2 --> s4: 後の finish が展開先を自分の commit で置き換える
+  s3 --> s5: 先の finish の検証が終わる
+  s3 --> s6: 後の finish の検証が終わる
+  s4 --> s7: 後の finish の検証が終わる
+  s5 --> s8: 後の finish の検証が終わる
+  s6 --> s8: 先の finish の検証が終わる
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 blue
+  class s0 bugPath
+  class s1 blue
+  class s1 bugPath
+  class s2 blue
+  class s3 orange
+  class s3 bugPath
+  class s4 blue
+  class s5 orange
+  class s5 breaks
+  class s5 bugPath
+  class s6 orange
+  class s7 teal
+  class s8 orange
+  class s8 breaks

@@ -16,6 +16,10 @@ _Avoid_: 待ち、非同期処理、後処理
 platform に依らない background work を、Windows の道具が人の操作なしに WSL の distro で実行すること。session は Windows に残る。
 _Avoid_: 引継ぎ、Linux への移行、Linux session
 
+**Offload directory**:
+WSL offload が、検証する commit の file を置いて手順を走らせる場所。一つの検証が使う間、中身はその検証の commit だけである。
+_Avoid_: integration worktree、WSL の checkout
+
 **Environment handoff**:
 人が作業を別の環境の session へ移すこと。人がその必要を検出しなければならないので、この道具はこれを要求しない。
 _Avoid_: offload、委譲
@@ -46,6 +50,10 @@ _Avoid_: finish の完了、統合
 **Finish end**:
 一つの finish acceptance の background work がこれ以上進まない状態。`--retire` なしなら統合、`--retire` なら退役、どちらでも needs-action で終わる。終わった実行の結果は変わらない。
 _Avoid_: 完了、merged（統合先へ push する前から値がある）、`ok: false`（終わった後も true のまま）
+
+**Notice**:
+finish end を、その repository で次に結果を出力する command が一度だけ伝える知らせ。どの session に伝わるかは決まらない。結果の正本ではなく、結果は finish の ID で何度でも読める。
+_Avoid_: 結果、トースト通知
 
 **Worker**:
 一つの finish acceptance について background work を進める、切り離された process。常駐しない。止まっても、次に呼ばれた command が同じ地点から再開させる。
